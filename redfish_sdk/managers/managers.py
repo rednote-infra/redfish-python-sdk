@@ -20,6 +20,7 @@ from .. import models
 from ..exceptions import RedfishException, RedfishNotFoundError, RedfishValidationError
 from ..models.actions import ActionInfo
 from ..models.common import Collection, Link, RedfishResponse
+from ..models.firewall import Firewall
 from ..models.logs import Log, LogActions, LogEntry
 from ..models.managers import (
     DnsService,
@@ -54,6 +55,15 @@ if TYPE_CHECKING:
     from ..client import RedfishClient
 
 logger = logging.getLogger(__name__)
+
+_HTTP_NOT_FOUND = 404
+_FIREWALL_RULES_ATTR = "firewall_rules"
+_FIREWALL_RULES_LABEL = "FirewallRules"
+_FIREWALL_VENDOR_KEYS = ("Ami", "Enginetech")
+_FIREWALL_LINK_SUFFIXES = ("/firewall", "/firewallrules")
+_FIREWALL_OEM_PATHS = tuple(
+    f"/Oem/{vendor_key}/Firewall" for vendor_key in _FIREWALL_VENDOR_KEYS
+)
 
 
 class ManagersManager:
@@ -529,6 +539,9 @@ class ManagersManager:
            This covers cases the merge step misses, e.g. a vendor publishing
            ``VncService`` under ``Oem.xFusion`` while ``Oem.Public`` also
            exists (the merge keeps ``Public`` and drops the rest).
+        3. **Firewall redundancy** — for ``FirewallRules`` only, fall back to
+           the shared OEM firewall resolver (``Firewall`` / ``FirewallRules``
+           suffix, SecurityService links, AMI/Enginetech convention).
 
         Args:
             manager_id: Manager ID
@@ -575,12 +588,100 @@ class ManagersManager:
                 if link:
                     break
 
+        # ---- Pass 3: firewall redundancy --------------------------------
+        if not link and (
+            attr == _FIREWALL_RULES_ATTR or resource_label == _FIREWALL_RULES_LABEL
+        ):
+            link = self._firewall_link_from_manager(manager)
+
         if not link:
             raise RedfishNotFoundError(
                 f"{manager.odata_id}/{resource_label}"
             )
 
         return self._http.get(link, model_class)
+
+    @staticmethod
+    def _find_oem_link_by_suffix(manager_oem, suffix: str) -> Optional[str]:
+        """
+        Recursively scan OEM payloads for an ``@odata.id`` ending with ``suffix``.
+
+        AMI/Enginetech BMCs publish firewall links under vendor keys that are
+        not modelled as typed ``Bmc`` fields. ``extra="allow"`` keeps the raw
+        vendor blocks available, so a case-insensitive suffix scan recovers
+        them without composing an absolute Redfish path.
+        """
+        if manager_oem is None:
+            return None
+        try:
+            data = manager_oem.model_dump(by_alias=True, exclude_none=True)
+        except Exception:  # pragma: no cover - defensive, never fail discovery
+            return None
+
+        def _walk(node):
+            if isinstance(node, dict):
+                odata_id = node.get("@odata.id")
+                if isinstance(odata_id, str) and odata_id.lower().endswith(suffix):
+                    return odata_id
+                for value in node.values():
+                    found = _walk(value)
+                    if found:
+                        return found
+            elif isinstance(node, list):
+                for value in node:
+                    found = _walk(value)
+                    if found:
+                        return found
+            return None
+
+        return _walk(data)
+
+    def _firewall_link_from_manager(self, manager) -> Optional[str]:
+        """Return a firewall ``@odata.id`` from an already parsed Manager.
+
+        Shared by :meth:`_get_oem_service` (so the original
+        ``get_firewall_rules()`` call site keeps working) and
+        :meth:`_get_firewall_link` (new typed getters). Only the AMI/Enginetech
+        convention is probed, and only when the vendor key is present without
+        a link; every other URI comes from the BMC payload.
+        """
+        bmc = manager.oem.bmc if manager.oem else None
+
+        if bmc and bmc.firewall_rules and bmc.firewall_rules.odata_id:
+            return bmc.firewall_rules.odata_id
+
+        for suffix in _FIREWALL_LINK_SUFFIXES:
+            link = self._find_oem_link_by_suffix(manager.oem, suffix)
+            if link:
+                return link
+
+        if bmc and bmc.security_service and bmc.security_service.odata_id:
+            try:
+                sec_raw = self._http.get_raw(bmc.security_service.odata_id)
+            except RedfishException as exc:
+                if exc.status_code != _HTTP_NOT_FOUND:
+                    raise
+            else:
+                links = sec_raw.get("Links") if isinstance(sec_raw, dict) else None
+                fw_link = (
+                    links.get(_FIREWALL_RULES_LABEL) if isinstance(links, dict) else None
+                )
+                if isinstance(fw_link, dict) and fw_link.get("@odata.id"):
+                    return fw_link["@odata.id"]
+
+        raw_oem = (manager.oem.model_extra or {}) if manager.oem is not None else {}
+        if manager.odata_id and any(key in raw_oem for key in _FIREWALL_VENDOR_KEYS):
+            for oem_path in _FIREWALL_OEM_PATHS:
+                candidate = f"{manager.odata_id}{oem_path}"
+                try:
+                    self._http.get(candidate, Firewall)
+                except RedfishException as exc:
+                    if exc.status_code != _HTTP_NOT_FOUND:
+                        raise
+                else:
+                    return candidate
+
+        return None
 
     def ntp_service(self, manager_id: Optional[str] = None) -> NtpService:
         """
@@ -759,6 +860,18 @@ class ManagersManager:
 
         return self._http.get(link, HttpsCert)
 
+    def _get_firewall_link(self, manager_id: Optional[str] = None) -> str:
+        """Resolve the firewall URI through the shared OEM resolver."""
+        manager = self.get(manager_id)
+        link = self._firewall_link_from_manager(manager)
+        if not link:
+            raise RedfishNotFoundError(f"{manager.odata_id}/Firewall")
+        return link
+
+    def firewall(self, manager_id: Optional[str] = None) -> Firewall:
+        """Get the manager's firewall navigation container by discovered URI."""
+        return self._http.get(self._get_firewall_link(manager_id), Firewall)
+
     def firewall_rules(self, manager_id: Optional[str] = None) -> FirewallRules:
         """
         Get Firewall rules collection from OEM links.
@@ -776,7 +889,11 @@ class ManagersManager:
             RedfishNotFoundError: If the manager does not expose FirewallRules
         """
         return self._get_oem_service(
-            manager_id, "firewall_rules", None, FirewallRules, "FirewallRules"
+            manager_id,
+            _FIREWALL_RULES_ATTR,
+            None,
+            FirewallRules,
+            _FIREWALL_RULES_LABEL,
         )
 
     def virtual_media(self, manager_id: Optional[str] = None) -> List[VirtualMedia]:
