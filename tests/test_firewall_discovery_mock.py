@@ -62,6 +62,74 @@ def test_vnc_keeps_property_lookup_with_multiple_vendor_blocks(oem_client):
     assert requests == ["/custom/console/1"]
 
 
+def test_vnc_falls_back_to_ami_path_without_named_link(oem_client):
+    """Regression: AMI BMCs advertise Oem.Ami but no VncService link."""
+    client, manager, routes, requests = oem_client
+    manager.oem = Manager.model_validate({"Oem": {
+        "Public": {}, "Ami": {"ProductName": "MegaRAC"},
+    }}).oem
+    routes["/managers/Self/Oem/Ami/VncService"] = {
+        "@odata.id": "/managers/Self/Oem/Ami/VncService",
+        "SessionMode": "Share",
+        "Timeout": 600,
+    }
+
+    vnc = client.get_vnc_service()
+    assert vnc.session_mode == "Share"
+    assert vnc.timeout == 600
+    assert requests == ["/managers/Self/Oem/Ami/VncService"]
+
+
+def test_vnc_ami_fallback_skips_not_found_and_tries_rfb_service(oem_client):
+    client, manager, routes, requests = oem_client
+    manager.oem = Manager.model_validate({"Oem": {"Ami": {}}}).oem
+    routes["/managers/Self/Oem/Ami/RfbService"] = {
+        "@odata.id": "/managers/Self/Oem/Ami/RfbService",
+        "SessionMode": "Private",
+    }
+
+    assert client.get_vnc_service().session_mode == "Private"
+    assert requests == [
+        "/managers/Self/Oem/Ami/VncService",
+        "/managers/Self/Oem/Ami/RfbService",
+    ]
+
+
+@pytest.mark.parametrize("status", [401, 403, 500])
+def test_vnc_ami_fallback_propagates_non_not_found_error(oem_client, status):
+    client, manager, routes, requests = oem_client
+    manager.oem = Manager.model_validate({"Oem": {"Ami": {}}}).oem
+    error = RedfishException(status, "Original VNC failure")
+    routes["/managers/Self/Oem/Ami/VncService"] = error
+
+    with pytest.raises(RedfishException) as caught:
+        client.get_vnc_service()
+    assert caught.value is error
+    assert requests == ["/managers/Self/Oem/Ami/VncService"]
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 500])
+def test_advertised_vnc_failure_does_not_probe_ami_paths(oem_client, status):
+    client, manager, routes, requests = oem_client
+    manager.oem = Manager.model_validate({"Oem": {
+        "Public": {"VncService": {"@odata.id": "/custom/advertised/vnc"}}, "Ami": {},
+    }}).oem
+    error = RedfishNotFoundError("/custom/advertised/vnc", message="Original VNC failure") if status == 404 else RedfishException(status, "Original VNC failure")
+    routes["/custom/advertised/vnc"] = error
+
+    with pytest.raises(RedfishException) as caught:
+        client.get_vnc_service()
+    assert caught.value is error
+    assert requests == ["/custom/advertised/vnc"]
+
+
+def test_missing_vnc_without_ami_metadata_does_not_probe_paths(oem_client):
+    client, _, _, requests = oem_client
+    with pytest.raises(RedfishNotFoundError):
+        client.get_vnc_service()
+    assert requests == []
+
+
 def test_advertised_legacy_firewall_link_precedes_security_service(oem_client):
     client, manager, routes, requests = oem_client
     manager.oem = Manager.model_validate({"Oem": {"Public": {

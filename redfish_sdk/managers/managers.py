@@ -683,8 +683,10 @@ class ManagersManager:
 
         Discovery order:
         1. ``Oem.{vendor}.RfbService`` link on the Manager resource.
-        2. Named ``VncService`` links in merged and raw OEM vendor blocks,
-           including AMI MegaRAC.
+        2. Named ``VncService`` links in merged and raw OEM vendor blocks.
+        3. Vendor compatibility paths (e.g. AMI MegaRAC's
+           ``{manager}/Oem/Ami/VncService``) when the manager advertises a
+           matching OEM block but no named link.
         Advertised resource URIs are followed unchanged, including custom paths.
 
         Args:
@@ -696,9 +698,19 @@ class ManagersManager:
         Raises:
             RedfishNotFoundError: If the manager does not expose VncService
         """
-        return self._get_oem_service(
-            manager_id, "rfb_service", "vnc_service", VncService, "VncService"
-        )
+        manager = self.get(manager_id)
+        resource_label = Bmc.model_fields["vnc_service"].alias
+        link = read_oem_service_link(manager, "rfb_service", "vnc_service", resource_label)
+        if link:
+            return self._http.get(link, VncService)
+
+        for candidate in OemExtractorRegistry.get_vnc_fallback_uris(manager):
+            try:
+                return self._http.get(candidate, VncService)
+            except RedfishException as exc:
+                if exc.status_code != HTTPStatus.NOT_FOUND:
+                    raise
+        raise RedfishNotFoundError(f"{manager.odata_id}/{resource_label}")
 
     def security_service(self, manager_id: Optional[str] = None) -> SecurityService:
         """

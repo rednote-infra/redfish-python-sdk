@@ -84,3 +84,16 @@ class OemExtractorRegistry:
             if uri and uri not in uris:
                 uris.append(uri)
         return uris
+
+    @classmethod
+    def get_vnc_fallback_uris(cls, manager: Manager) -> List[str]:
+        """Collect vendor VNC paths in registration order without performing I/O."""
+        uris = []
+        for extractor in cls._extractors.values():
+            resolver = getattr(extractor, "get_vnc_fallback_uris", None)
+            if resolver is None:
+                continue
+            for uri in resolver(manager):
+                if uri and uri not in uris:
+                    uris.append(uri)
+        return uris
