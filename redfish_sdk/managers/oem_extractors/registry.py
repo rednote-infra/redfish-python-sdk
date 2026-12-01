@@ -11,9 +11,12 @@ Mirrors :class:`LogCollectStrategyRegistry` in the sibling
 from __future__ import annotations
 
 import logging
-from typing import Dict
+from typing import TYPE_CHECKING, Dict, List
 
 from .base import BaseOemExtractor, GenericOemExtractor
+
+if TYPE_CHECKING:
+    from ...models.managers import Manager
 
 logger = logging.getLogger(__name__)
 
@@ -67,3 +70,17 @@ class OemExtractorRegistry:
     def registered_vendors(cls) -> list:
         """Return the list of registered vendor keys."""
         return list(cls._extractors.keys())
+
+    @classmethod
+    def get_firewall_fallback_uris(cls, manager: Manager) -> List[str]:
+        """Collect matching vendor paths in registration order without performing I/O."""
+        uris = []
+        for extractor in cls._extractors.values():
+            # Existing extension objects need not implement this new optional hook.
+            resolver = getattr(extractor, "get_firewall_fallback_uri", None)
+            if resolver is None:
+                continue
+            uri = resolver(manager)
+            if uri and uri not in uris:
+                uris.append(uri)
+        return uris

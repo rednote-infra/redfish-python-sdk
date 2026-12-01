@@ -35,6 +35,7 @@ All extractors are auto-registered when this package is imported.
 from ..update_strategies.vendor_detect import VendorDetector
 from .ami import AMI_OEM_VENDOR, AmiOemExtractor
 from .base import GENERIC_OEM_VENDOR, BaseOemExtractor, GenericOemExtractor
+from .enginetech import ENGINETECH_OEM_VENDOR, EnginetechOemExtractor
 from .h3c import H3cOemExtractor
 from .inspur import InspurOemExtractor
 from .lenovo import LenovoOemExtractor
@@ -46,6 +47,7 @@ from .zte import ZteOemExtractor
 # --- Auto-register the vendor extractors ---
 OemExtractorRegistry.register(GENERIC_OEM_VENDOR, GenericOemExtractor())
 OemExtractorRegistry.register(AMI_OEM_VENDOR, AmiOemExtractor())
+OemExtractorRegistry.register(ENGINETECH_OEM_VENDOR, EnginetechOemExtractor())
 OemExtractorRegistry.register("xfusion", XFusionOemExtractor())
 OemExtractorRegistry.register("inspur", InspurOemExtractor())
 OemExtractorRegistry.register("lenovo", LenovoOemExtractor())
@@ -57,6 +59,7 @@ __all__ = [
     "BaseOemExtractor",
     "GenericOemExtractor",
     "AmiOemExtractor",
+    "EnginetechOemExtractor",
     "XFusionOemExtractor",
     "InspurOemExtractor",
     "LenovoOemExtractor",

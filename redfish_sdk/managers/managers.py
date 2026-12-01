@@ -13,6 +13,7 @@ Provides access to:
 from __future__ import annotations
 
 import logging
+from http import HTTPStatus
 from typing import TYPE_CHECKING, List, Optional, Type, TypeVar
 from urllib.parse import urlsplit
 
@@ -56,6 +57,8 @@ from ..models.managers import (
 from ..models.oem import Bmc
 from ..models.task import Task
 from ._request_helpers import compact_optional_fields
+from .oem_extractors import OemExtractorRegistry
+from .oem_extractors.base import read_oem_service_link
 from .oem_providers import OemCategory
 from .system_resources import select_member
 
@@ -64,12 +67,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_HTTP_NOT_FOUND = 404
-_FIREWALL_VENDOR_KEYS = ("Ami", "Enginetech")
-_OEM_VENDOR_KEYS = (
-    "Public", "BMC", "xFusion", "Lenovo", "Hpe", "Dell", "gOemCustomeString",
-    *_FIREWALL_VENDOR_KEYS,
-)
 _FIREWALL_COLLECTION_FIELDS = {
     FirewallCollectionKind.CONFIG: "firewall_config",
     FirewallCollectionKind.IP_RULES: "ip_rules",
@@ -538,48 +535,13 @@ class ManagersManager:
     # OEM service helpers (batch SDK-GAP elimination)
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _oem_service_link(
-        manager: Manager, attr: str, fallback_attr: Optional[str], resource_label: str,
-    ) -> Optional[str]:
-        """Resolve a named OEM property without assuming a resource URI suffix."""
-        attributes = [attr]
-        if fallback_attr:
-            attributes.append(fallback_attr)
-        if manager.oem and manager.oem.bmc:
-            for name in attributes:
-                link = getattr(manager.oem.bmc, name, None)
-                if link is not None and link.odata_id:
-                    return link.odata_id
-
-        # Vendor blocks may contain properties not retained in the merged view.
-        raw_oem = (getattr(manager, "model_extra", None) or {}).get("Oem") or {}
-        if not raw_oem and manager.oem is not None:
-            raw_oem = manager.oem.model_extra or {}
-        names = [resource_label, *attributes]
-        for name in attributes:
-            field = Bmc.model_fields.get(name)
-            if field and field.alias and field.alias not in names:
-                names.append(field.alias)
-        blocks = [raw_oem]
-        for vendor_key in _OEM_VENDOR_KEYS:
-            block = raw_oem.get(vendor_key)
-            if isinstance(block, dict):
-                blocks.append(block)
-        for block in blocks:
-            for name in names:
-                link = block.get(name)
-                if isinstance(link, dict) and link.get("@odata.id"):
-                    return link["@odata.id"]
-        return None
-
     def _get_oem_service(
         self, manager_id: Optional[str], attr: str, fallback_attr: Optional[str],
         model_class, resource_label: str,
     ):
         """Fetch a service through its merged or raw named OEM link."""
         manager = self.get(manager_id)
-        link = self._oem_service_link(manager, attr, fallback_attr, resource_label)
+        link = read_oem_service_link(manager, attr, fallback_attr, resource_label)
         if not link:
             raise RedfishNotFoundError(f"{manager.odata_id}/{resource_label}")
         return self._http.get(link, model_class)
@@ -587,12 +549,12 @@ class ManagersManager:
     def _firewall_link_from_manager(self, manager: Manager) -> Optional[str]:
         """Resolve advertised firewall links before vendor compatibility paths."""
         legacy_label = Bmc.model_fields["firewall_rules"].alias
-        link = self._oem_service_link(manager, "firewall_rules", "firewall", legacy_label)
+        link = read_oem_service_link(manager, "firewall_rules", "firewall", legacy_label)
         if link:
             return link
 
         security_label = Bmc.model_fields["security_service"].alias
-        security_uri = self._oem_service_link(manager, "security_service", None, security_label)
+        security_uri = read_oem_service_link(manager, "security_service", None, security_label)
         if security_uri:
             security = self._http.get(security_uri, SecurityService)
             link = security.links.firewall_rules if security.links else None
@@ -601,20 +563,14 @@ class ManagersManager:
             if link and link.odata_id:
                 return link.odata_id
 
-        raw_oem = (manager.oem.model_extra or {}) if manager.oem is not None else {}
-        if manager.odata_id:
-            for vendor_key in _FIREWALL_VENDOR_KEYS:
-                if vendor_key not in raw_oem:
-                    continue
-                label = Bmc.model_fields["firewall"].alias
-                candidate = f"{manager.odata_id}/Oem/{vendor_key}/{label}"
-                try:
-                    self._http.get(candidate, Firewall)
-                except RedfishException as exc:
-                    if exc.status_code != _HTTP_NOT_FOUND:
-                        raise
-                else:
-                    return candidate
+        for candidate in OemExtractorRegistry.get_firewall_fallback_uris(manager):
+            try:
+                self._http.get(candidate, Firewall)
+            except RedfishException as exc:
+                if exc.status_code != HTTPStatus.NOT_FOUND:
+                    raise
+            else:
+                return candidate
         return None
 
     def ntp_service(self, manager_id: Optional[str] = None) -> NtpService:
