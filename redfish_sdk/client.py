@@ -56,7 +56,6 @@ from .changes import ChangeSet
 from .exceptions import (
     RedfishException,
     RedfishMissingAttributeError,
-    RedfishNotFoundError,
     RedfishValidationError,
 )
 from .http_client import RedfishHttpClient
@@ -80,6 +79,7 @@ from .models.event import EventService, Subscription
 from .models.fabric import CXLLogicalDevice, Port, PortMetrics
 from .models.firewall import (
     Firewall,
+    FirewallCollectionKind,
     FirewallConfigEntry,
     FirewallIpRule,
     FirewallPortRule,
@@ -148,21 +148,6 @@ from .response import GenericResponse
 from .retry import RetryPolicy
 
 logger = logging.getLogger(__name__)
-
-_FIREWALL_KIND_CONFIG = "FirewallConfig"
-_FIREWALL_KIND_IP_RULES = "IPRules"
-_FIREWALL_KIND_PORT_RULES = "PortRules"
-
-_FIREWALL_COLLECTION_FIELDS = {
-    _FIREWALL_KIND_CONFIG: "firewall_config",
-    _FIREWALL_KIND_IP_RULES: "ip_rules",
-    _FIREWALL_KIND_PORT_RULES: "port_rules",
-}
-_FIREWALL_COLLECTION_MODELS = {
-    _FIREWALL_KIND_CONFIG: FirewallConfigEntry,
-    _FIREWALL_KIND_IP_RULES: FirewallIpRule,
-    _FIREWALL_KIND_PORT_RULES: FirewallPortRule,
-}
 
 T = TypeVar("T", bound=Entity)
 
@@ -2047,7 +2032,7 @@ class RedfishClient:
         return self._managers.firewall_rules(manager_id)
 
     def get_firewall_rule_collection(
-        self, manager_id: Optional[str] = None, kind: str = _FIREWALL_KIND_IP_RULES
+        self, manager_id: Optional[str] = None, kind: str = FirewallCollectionKind.IP_RULES.value
     ) -> Firewall:
         """
         Get one firewall sub-collection index (links only).
@@ -2059,36 +2044,19 @@ class RedfishClient:
         Returns:
             Firewall collection resource with ``members`` / ``members_count``
         """
-        if kind not in _FIREWALL_COLLECTION_FIELDS:
-            raise RedfishValidationError(
-                f"Unknown firewall collection kind {kind!r}; "
-                f"expected one of {sorted(_FIREWALL_COLLECTION_FIELDS)}"
-            )
-        fw = self.get_firewall(manager_id)
-        link = getattr(fw, _FIREWALL_COLLECTION_FIELDS[kind], None)
-        if not link or not link.odata_id:
-            raise RedfishNotFoundError(f"{fw.odata_id}/{kind}")
-        return self._http_client.get(link.odata_id, Firewall)
+        return self._managers.firewall_rule_collection(manager_id, kind)
 
-    def _get_firewall_rule_members(self, manager_id: Optional[str], kind: str):
-        collection = self.get_firewall_rule_collection(manager_id, kind)
-        if not collection.odata_id:
-            raise RedfishNotFoundError(f"Invalid {kind} collection @odata.id")
-        return self._get_collection(
-            collection.odata_id, _FIREWALL_COLLECTION_MODELS[kind]
-        )
+    def get_firewall_ip_rules(self, manager_id: Optional[str] = None) -> CollectionResult[FirewallIpRule]:
+        """Get fully populated members of the firewall IP rules collection."""
+        return self._managers.firewall_ip_rules(manager_id)
 
-    def get_firewall_ip_rules(self, manager_id: Optional[str] = None):
-        """Get fully populated members of the firewall ``IPRules`` collection."""
-        return self._get_firewall_rule_members(manager_id, _FIREWALL_KIND_IP_RULES)
+    def get_firewall_port_rules(self, manager_id: Optional[str] = None) -> CollectionResult[FirewallPortRule]:
+        """Get fully populated members of the firewall port rules collection."""
+        return self._managers.firewall_port_rules(manager_id)
 
-    def get_firewall_port_rules(self, manager_id: Optional[str] = None):
-        """Get fully populated members of the firewall ``PortRules`` collection."""
-        return self._get_firewall_rule_members(manager_id, _FIREWALL_KIND_PORT_RULES)
-
-    def get_firewall_config_entries(self, manager_id: Optional[str] = None):
-        """Get fully populated members of the firewall ``FirewallConfig`` collection."""
-        return self._get_firewall_rule_members(manager_id, _FIREWALL_KIND_CONFIG)
+    def get_firewall_config_entries(self, manager_id: Optional[str] = None) -> CollectionResult[FirewallConfigEntry]:
+        """Get fully populated firewall configuration entries."""
+        return self._managers.firewall_config_entries(manager_id)
 
     def get_virtual_media(self, manager_id: Optional[str] = None) -> List[VirtualMedia]:
         """

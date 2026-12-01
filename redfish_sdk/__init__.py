@@ -82,6 +82,7 @@ from .models.fabric import (
 )
 from .models.firewall import (
     Firewall,
+    FirewallCollectionKind,
     FirewallConfigEntry,
     FirewallIpRule,
     FirewallPortRule,
@@ -248,6 +249,7 @@ __all__ = [
     "CXLLogicalDevice",
     "ResetTransceiversRequest",
     "Firewall",
+    "FirewallCollectionKind",
     "FirewallConfigEntry",
     "FirewallIpRule",
     "FirewallPortRule",

@@ -42,7 +42,7 @@ PORT_RULES_URI = "/redfish/v1/Managers/Self/Oem/Firewall/PortRules"
 CONFIG_URI = "/redfish/v1/Managers/Self/Oem/Firewall/FirewallConfig"
 
 # ---------------------------------------------------------------------------
-# Payloads captured from an Enginetech BMC
+# Synthetic payloads matching the Enginetech response contract
 # ---------------------------------------------------------------------------
 
 FIREWALL_ROOT = {
@@ -70,8 +70,8 @@ IP_RULE_0 = {
     "@odata.id": f"{IP_RULES_URI}/0",
     "@odata.type": "#AMIFirewall.v1_0_0.AMIFirewall",
     "Description": "Firewall IP rule entry",
-    "IPAddress1": "10.10.10.1",
-    "IPAddress2": "10.10.10.2",
+    "IPAddress1": "192.0.2.1",
+    "IPAddress2": "192.0.2.2",
     "IPVersion": "IPv4",
     "Id": "0",
     "Name": "IPRule 0",
@@ -197,8 +197,8 @@ class TestFirewallModelParsing:
 
         assert rule.id == "0"
         assert rule.ip_version == "IPv4"
-        assert rule.ip_address1 == "10.10.10.1"
-        assert rule.ip_address2 == "10.10.10.2"
+        assert rule.ip_address1 == "192.0.2.1"
+        assert rule.ip_address2 == "192.0.2.2"
         assert rule.position == 0
         assert rule.state == "BLOCK"
         assert rule.type == "IPv4+StateTimeout"
@@ -412,7 +412,7 @@ class TestFirewallClientGetters:
 
         assert len(rules) == 1
         assert isinstance(rules[0], FirewallIpRule)
-        assert rules[0].ip_address1 == "10.10.10.1"
+        assert rules[0].ip_address1 == "192.0.2.1"
         assert rules[0].state == "BLOCK"
 
     def test_get_firewall_port_rules_expands_members(self, monkeypatch):
