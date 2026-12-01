@@ -180,6 +180,7 @@ class Bmc(BaseModel):
     rfb_service: Optional[Link] = Field(None, alias="RfbService")
     security_service: Optional[Link] = Field(None, alias="SecurityService")
     firewall_rules: Optional[Link] = Field(None, alias="FirewallRules")
+    firewall: Optional[Link] = Field(None, alias="Firewall")
     virtual_media_oem: Optional[Link] = Field(None, alias="VirtualMedia")
     sol_source_control_info: Optional[Link] = Field(None, alias="SOLSourceControlInfo")
     smtp_service: Optional[Link] = Field(None, alias="SmtpService")

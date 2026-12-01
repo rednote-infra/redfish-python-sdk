@@ -77,6 +77,13 @@ from .models.cooling import (
 from .models.drive import Drive
 from .models.event import EventService, Subscription
 from .models.fabric import CXLLogicalDevice, Port, PortMetrics
+from .models.firewall import (
+    Firewall,
+    FirewallCollectionKind,
+    FirewallConfigEntry,
+    FirewallIpRule,
+    FirewallPortRule,
+)
 from .models.fru import Fru
 from .models.logs import Log, LogEntry
 from .models.managers import (
@@ -2006,20 +2013,50 @@ class RedfishClient:
         """
         return self._managers.https_certificates(manager_id)
 
+    def get_firewall(self, manager_id: Optional[str] = None) -> Firewall:
+        """
+        Get the manager's firewall navigation container.
+
+        The URI is discovered from the Manager's OEM block (including AMI
+        MegaRAC ``Oem/Ami/Firewall``); no resource ID or vendor path is assumed.
+        """
+        return self._managers.firewall(manager_id)
+
     def get_firewall_rules(self, manager_id: Optional[str] = None) -> FirewallRules:
         """
         Get Firewall rules collection for a BMC manager.
 
-        Args:
-            manager_id: Manager ID. Uses default "1" when omitted; discovers a collection member only after a 404.
-
-        Returns:
-            FirewallRules collection resource
-
-        Raises:
-            RedfishNotFoundError: If the manager does not expose FirewallRules
+        Deprecated compatibility getter: prefer :meth:`get_firewall` and the
+        typed collection getters below for AMI/Enginetech BMCs.
         """
         return self._managers.firewall_rules(manager_id)
+
+    def get_firewall_rule_collection(
+        self, manager_id: Optional[str] = None, kind: str = FirewallCollectionKind.IP_RULES.value
+    ) -> Firewall:
+        """
+        Get one firewall sub-collection index (links only).
+
+        Args:
+            manager_id: Manager ID. Uses default "1" when omitted; discovers a collection member only after a 404.
+            kind: ``FirewallConfig``, ``IPRules`` or ``PortRules``
+
+        Returns:
+            Firewall collection resource with ``members`` / ``members_count``
+        """
+        return self._managers.firewall_rule_collection(manager_id, kind)
+
+    def get_firewall_ip_rules(self, manager_id: Optional[str] = None) -> CollectionResult[FirewallIpRule]:
+        """Get fully populated members of the firewall IP rules collection."""
+        return self._managers.firewall_ip_rules(manager_id)
+
+    def get_firewall_port_rules(self, manager_id: Optional[str] = None) -> CollectionResult[FirewallPortRule]:
+        """Get fully populated members of the firewall port rules collection."""
+        return self._managers.firewall_port_rules(manager_id)
+
+    def get_firewall_config_entries(self, manager_id: Optional[str] = None) -> CollectionResult[FirewallConfigEntry]:
+        """Get fully populated firewall configuration entries."""
+        return self._managers.firewall_config_entries(manager_id)
 
     def get_virtual_media(self, manager_id: Optional[str] = None) -> List[VirtualMedia]:
         """
