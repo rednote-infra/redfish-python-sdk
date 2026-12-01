@@ -12,6 +12,7 @@ Telemetry extension points are provided:
 - :meth:`get_fan_speed_ratio` — normalized fan speed as percent (0-100).
 - :meth:`get_drive_temperature_celsius` — drive temperature in Celsius.
 - :meth:`get_inlet_history_temperature_uri` — vendor-specific history placement.
+- :meth:`get_firewall_fallback_uri` — optional vendor firewall resource placement.
 
 The default implementations here match the standard DMTF behaviour:
 :meth:`get_fan_speed_ratio` derives the ratio from
@@ -29,11 +30,16 @@ from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
     from ...models.drive import Drive
+    from ...models.managers import Manager
     from ...models.oem import Oem
     from ...models.thermal import Fan, Thermal
 
 logger = logging.getLogger(__name__)
 GENERIC_OEM_VENDOR = "generic"
+FIREWALL_RESOURCE = "Firewall"
+_OEM_VENDOR_KEYS = (
+    "Public", "BMC", "xFusion", "Lenovo", "Hpe", "Dell", "gOemCustomeString", "Ami", "Enginetech",
+)
 
 
 class BaseOemExtractor:
@@ -87,6 +93,10 @@ class BaseOemExtractor:
         link = thermal.inlet_history_temperature
         return link.odata_id if link is not None else None
 
+    def get_firewall_fallback_uri(self, manager: Manager) -> Optional[str]:
+        """Return a vendor compatibility URI; generic discovery does not guess paths."""
+        return None
+
 
 class GenericOemExtractor(BaseOemExtractor):
     """
@@ -100,6 +110,51 @@ class GenericOemExtractor(BaseOemExtractor):
 # ----------------------------------------------------------------------
 # Shared helpers for vendor strategies
 # ----------------------------------------------------------------------
+
+
+def manager_oem_resource_uri(manager: Manager, vendor_key: str, resource_name: str) -> Optional[str]:
+    """Derive a resource URI only when the Manager advertises that OEM vendor block."""
+    extra = (manager.oem.model_extra or {}) if manager.oem is not None else {}
+    if not manager.odata_id or not isinstance(extra.get(vendor_key), dict):
+        return None
+    return f"{manager.odata_id.rstrip('/')}/Oem/{vendor_key}/{resource_name}"
+
+
+def read_oem_service_link(
+    manager: Manager, attr: str, fallback_attr: Optional[str], resource_label: str,
+) -> Optional[str]:
+    """Resolve a named OEM property without assuming a resource URI suffix."""
+    from ...models.oem import Bmc
+
+    attributes = [attr]
+    if fallback_attr:
+        attributes.append(fallback_attr)
+    if manager.oem and manager.oem.bmc:
+        for name in attributes:
+            link = getattr(manager.oem.bmc, name, None)
+            if link is not None and link.odata_id:
+                return link.odata_id
+
+    # Vendor blocks may contain properties not retained in the merged view.
+    raw_oem = (getattr(manager, "model_extra", None) or {}).get("Oem") or {}
+    if not raw_oem and manager.oem is not None:
+        raw_oem = manager.oem.model_extra or {}
+    names = [resource_label, *attributes]
+    for name in attributes:
+        field = Bmc.model_fields.get(name)
+        if field and field.alias and field.alias not in names:
+            names.append(field.alias)
+    blocks = [raw_oem]
+    for vendor_key in _OEM_VENDOR_KEYS:
+        block = raw_oem.get(vendor_key)
+        if isinstance(block, dict):
+            blocks.append(block)
+    for block in blocks:
+        for name in names:
+            link = block.get(name)
+            if isinstance(link, dict) and link.get("@odata.id"):
+                return link["@odata.id"]
+    return None
 
 
 def read_public_field(oem: Optional[Oem], field_alias: str) -> Any:
