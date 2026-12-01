@@ -19,11 +19,20 @@ Read-only: mutation helpers are out of scope for this release.
 """
 from __future__ import annotations
 
+from enum import Enum
 from typing import Any, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .common import Entity, Link
+
+
+class FirewallCollectionKind(str, Enum):
+    """Supported OEM firewall sub-collections."""
+
+    CONFIG = "FirewallConfig"
+    IP_RULES = "IPRules"
+    PORT_RULES = "PortRules"
 
 
 class FirewallTimeout(BaseModel):
@@ -58,16 +67,16 @@ class Firewall(Entity):
     kept for compatibility with vendors whose firewall resource is not a
     navigation container; they stay ``None`` on Enginetech BMCs.
     """
-    # Enginetech 形态：三个子集合导航链接
+    # Enginetech exposes three linked sub-collections.
     firewall_config: Optional[Link] = Field(None, alias="FirewallConfig")
     ip_rules: Optional[Link] = Field(None, alias="IPRules")
     port_rules: Optional[Link] = Field(None, alias="PortRules")
 
-    # 兼容：部分厂商把防火墙资源本身做成集合
+    # Some vendors expose the firewall resource itself as a collection.
     members: Optional[List[Link]] = Field(None, alias="Members")
     members_count: Optional[int] = Field(None, alias="Members@odata.count")
 
-    # 兼容：SecurityService/FirewallRules 形态（ActiveStrategy + Rules）
+    # SecurityService-style firewalls carry inline rules and an active strategy.
     active_strategy: Optional[str] = Field(None, alias="ActiveStrategy")
     rules: Optional[List[Any]] = Field(None, alias="Rules")
 

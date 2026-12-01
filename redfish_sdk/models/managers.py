@@ -635,6 +635,7 @@ class SecurityServiceLinks(BaseModel):
     """Links within SecurityService resource."""
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     https_cert: Optional[Link] = Field(None, alias="HttpsCert")
+    firewall_rules: Optional[Link] = Field(None, alias="FirewallRules")
 
 
 class SecurityService(Entity):
@@ -650,6 +651,7 @@ class SecurityService(Entity):
 
     """
     links: Optional[SecurityServiceLinks] = Field(None, alias="Links")
+    firewall_rules: Optional[Link] = Field(None, alias="FirewallRules")
 
 
 class ServerCert(BaseModel):
