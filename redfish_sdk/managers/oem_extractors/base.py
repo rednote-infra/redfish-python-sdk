@@ -13,6 +13,7 @@ Telemetry extension points are provided:
 - :meth:`get_drive_temperature_celsius` — drive temperature in Celsius.
 - :meth:`get_inlet_history_temperature_uri` — vendor-specific history placement.
 - :meth:`get_firewall_fallback_uri` — optional vendor firewall resource placement.
+- :meth:`get_vnc_fallback_uris` — optional vendor VNC/RFB compatibility paths.
 
 The default implementations here match the standard DMTF behaviour:
 :meth:`get_fan_speed_ratio` derives the ratio from
@@ -26,7 +27,7 @@ so all three multi-vendor packages share one mental model.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, List, Optional
 
 if TYPE_CHECKING:
     from ...models.drive import Drive
@@ -96,6 +97,10 @@ class BaseOemExtractor:
     def get_firewall_fallback_uri(self, manager: Manager) -> Optional[str]:
         """Return a vendor compatibility URI; generic discovery does not guess paths."""
         return None
+
+    def get_vnc_fallback_uris(self, manager: Manager) -> List[str]:
+        """Return vendor-specific VNC service paths; none by default."""
+        return []
 
 
 class GenericOemExtractor(BaseOemExtractor):

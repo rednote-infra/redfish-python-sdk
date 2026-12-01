@@ -24,6 +24,40 @@ def test_generic_extractor_has_no_guessed_firewall_path():
     assert GenericOemExtractor().get_firewall_fallback_uri(Manager.model_validate({"@odata.id": "/manager"})) is None
 
 
+def test_ami_extractor_vnc_fallback_paths():
+    manager = Manager.model_validate({
+        "@odata.id": "/custom/managers/Self/", "Oem": {"Ami": {}},
+    })
+    extractor = OemExtractorRegistry.get("ami")
+    assert extractor.get_vnc_fallback_uris(manager) == [
+        "/custom/managers/Self/Oem/Ami/VncService",
+        "/custom/managers/Self/Oem/Ami/RfbService",
+    ]
+    bare = Manager.model_validate({"@odata.id": "/manager"})
+    assert extractor.get_vnc_fallback_uris(bare) == []
+
+
+def test_generic_extractor_has_no_vnc_fallback_paths():
+    assert GenericOemExtractor().get_vnc_fallback_uris(
+        Manager.model_validate({"@odata.id": "/manager"})
+    ) == []
+
+
+def test_registry_collects_vnc_fallback_paths_without_duplicates(monkeypatch):
+    monkeypatch.setattr(OemExtractorRegistry, "_extractors", dict(OemExtractorRegistry._extractors))
+    OemExtractorRegistry.register("ami-alias", OemExtractorRegistry.get("ami"))
+    manager = Manager.model_validate({"@odata.id": "/manager", "Oem": {"Ami": {}}})
+    uris = OemExtractorRegistry.get_vnc_fallback_uris(manager)
+    assert uris == ["/manager/Oem/Ami/VncService", "/manager/Oem/Ami/RfbService"]
+
+
+def test_registry_vnc_fallback_tolerates_legacy_extractors(monkeypatch):
+    monkeypatch.setattr(OemExtractorRegistry, "_extractors", dict(OemExtractorRegistry._extractors))
+    OemExtractorRegistry.register("legacy", object())  # no get_vnc_fallback_uris hook
+    manager = Manager.model_validate({"@odata.id": "/manager"})
+    assert OemExtractorRegistry.get_vnc_fallback_uris(manager) == []
+
+
 def test_registry_preserves_matching_vendor_order():
     manager = Manager.model_validate({"@odata.id": "/manager", "Oem": {"Enginetech": {}, "Ami": {}}})
     assert OemExtractorRegistry.get_firewall_fallback_uris(manager) == [
