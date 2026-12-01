@@ -102,6 +102,19 @@ def test_security_service_keeps_nested_link_precedence(oem_client):
     assert requests == ["/custom/security", "/legacy/rules"]
 
 
+def test_security_service_without_firewall_keeps_ami_compatibility(oem_client):
+    client, manager, routes, requests = oem_client
+    manager.oem = Manager.model_validate({"Oem": {
+        "Public": {"SecurityService": {"@odata.id": "/custom/security"}}, "Ami": {},
+    }}).oem
+    uri = "/managers/Self/Oem/Ami/Firewall"
+    routes.update({"/custom/security": {}, uri: {"@odata.id": uri}})
+
+    assert client.get_firewall().odata_id == uri
+    assert requests[0] == "/custom/security"
+    assert set(requests) == {"/custom/security", uri}
+
+
 @pytest.mark.parametrize("status", [401, 403, 404, 500])
 def test_advertised_security_errors_are_not_replaced(oem_client, status):
     client, manager, routes, requests = oem_client

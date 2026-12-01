@@ -598,7 +598,8 @@ class ManagersManager:
             link = security.links.firewall_rules if security.links else None
             if not link or not link.odata_id:
                 link = security.firewall_rules
-            return link.odata_id if link else None
+            if link and link.odata_id:
+                return link.odata_id
 
         raw_oem = (manager.oem.model_extra or {}) if manager.oem is not None else {}
         if manager.odata_id:
