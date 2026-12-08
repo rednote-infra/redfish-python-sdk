@@ -103,6 +103,11 @@ class VendorDetector:
                     return "lenovo"
                 if "xfusion" in extra_keys:
                     return "xfusion"
+                # Enginetech BMCs are AMI MegaRAC based; some SKUs publish the
+                # OEM root as "Enginetech", others as "Ami". Keep the explicit
+                # key first, then accept the AMI root as an Enginetech hint.
+                if "enginetech" in extra_keys or "ami" in extra_keys:
+                    return "enginetech"
                 if "hpe" in extra_keys or "hp" in extra_keys:
                     return "generic"  # HPE not adapted yet
                 if "dell" in extra_keys:
