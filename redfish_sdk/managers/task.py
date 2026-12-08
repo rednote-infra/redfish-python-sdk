@@ -63,20 +63,32 @@ class TaskServiceManager:
         if task_id.startswith("/"):
             return self._http.get(task_id, Task)
         try:
-            return select_member(self.tasks(), task_id)
-        except RedfishNotFoundError:
-            # Compatibility fallback for BMCs whose running tasks are
-            # retrievable but temporarily omitted from the Tasks collection.
-            task_service = self._client._get_task_service()
-            if not task_service.tasks or not task_service.tasks.odata_id:
-                raise
-            path = f"{task_service.tasks.odata_id}/{task_id}"
+            tasks = self.tasks()
+        except RedfishValidationError as exc:
+            # A single malformed member must not prevent polling a task that
+            # was already identified by the triggering response.
             logger.debug(
-                "Task %s is not advertised in the collection; trying %s",
-                task_id,
-                path,
+                "Task collection enumeration failed (%s); trying direct URI",
+                exc,
             )
-            return self._http.get(path, Task)
+            tasks = None
+        if tasks is not None:
+            try:
+                return select_member(tasks, task_id)
+            except RedfishNotFoundError:
+                pass
+        # Compatibility fallback for BMCs whose running tasks are
+        # retrievable but omitted from (or rejected by) the Tasks collection.
+        task_service = self._client._get_task_service()
+        if not task_service.tasks or not task_service.tasks.odata_id:
+            raise RedfishNotFoundError(f"No task resource with Id {task_id!r}")
+        path = f"{task_service.tasks.odata_id}/{task_id}"
+        logger.debug(
+            "Task %s is not advertised in the collection; trying %s",
+            task_id,
+            path,
+        )
+        return self._http.get(path, Task)
 
     def wait_for_task(
         self,

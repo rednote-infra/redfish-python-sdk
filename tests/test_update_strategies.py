@@ -157,6 +157,31 @@ class TestVendorDetector:
         client = _make_mock_client("Some Unknown Vendor")
         assert VendorDetector.detect(client) == "generic"
 
+    def test_detect_enginetech_from_oem_key(self):
+        VendorDetector.clear_cache()
+        client = _make_mock_client("Some Unknown Vendor")
+        system = client.get_system.return_value
+        system.oem = MagicMock()
+        system.oem.model_extra = {"Enginetech": {}}
+        assert VendorDetector.detect(client) == "enginetech"
+
+    def test_detect_enginetech_from_ami_oem_key(self):
+        """Enginetech BMCs may publish ``Oem.Ami`` instead of ``Oem.Enginetech``."""
+        VendorDetector.clear_cache()
+        client = _make_mock_client("AMI")
+        system = client.get_system.return_value
+        system.oem = MagicMock()
+        system.oem.model_extra = {"Ami": {}}
+        assert VendorDetector.detect(client) == "enginetech"
+
+    def test_lenovo_oem_key_wins_over_ami(self):
+        VendorDetector.clear_cache()
+        client = _make_mock_client("Some Unknown Vendor")
+        system = client.get_system.return_value
+        system.oem = MagicMock()
+        system.oem.model_extra = {"Lenovo": {}, "Ami": {}}
+        assert VendorDetector.detect(client) == "lenovo"
+
     def test_detect_caches_result(self):
         VendorDetector.clear_cache()
         client = _make_mock_client("Inspur")
