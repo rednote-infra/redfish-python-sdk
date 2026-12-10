@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from redfish_sdk import RedfishClient
-from redfish_sdk.exceptions import RedfishValidationError
+from redfish_sdk.exceptions import RedfishMissingAttributeError, RedfishValidationError
 from redfish_sdk.models.account import Account
 from redfish_sdk.models.common import Link
 from redfish_sdk.models.cooling import Fan as StandaloneFan
@@ -132,6 +132,26 @@ def test_task_lookup_keeps_incomplete_collection_compatibility_fallback(monkeypa
     request = Mock(return_value=task)
     monkeypatch.setattr(client, "_get_task_service", lambda: task_service)
     monkeypatch.setattr(client, "_get_collection", lambda path, model: [])
+    monkeypatch.setattr(client._http_client, "get", request)
+
+    assert client.get_task("7") is task
+    request.assert_called_once_with("/legacy/tasks/7", Task)
+    client.close()
+
+
+def test_task_lookup_falls_back_when_collection_member_is_invalid(monkeypatch):
+    client = RedfishClient(host="mock-bmc", username="user", password="password")
+    task_service = TaskService.model_construct(
+        tasks=Link.model_construct(odata_id="/legacy/tasks")
+    )
+    task = Task.model_construct(id="7", odata_id="/legacy/tasks/7")
+    request = Mock(return_value=task)
+
+    def broken_collection(path, model):
+        raise RedfishMissingAttributeError("TaskState", "Task", "/legacy/tasks")
+
+    monkeypatch.setattr(client, "_get_task_service", lambda: task_service)
+    monkeypatch.setattr(client, "_get_collection", broken_collection)
     monkeypatch.setattr(client._http_client, "get", request)
 
     assert client.get_task("7") is task
