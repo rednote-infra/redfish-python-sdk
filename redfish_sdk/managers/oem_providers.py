@@ -12,9 +12,14 @@ from threading import RLock
 from typing import Any, Callable, Dict, Iterable, Optional, Tuple, Union
 
 from ..exceptions import RedfishValidationError
-from .log_collect_strategies import BaseLogCollectStrategy, LogCollectStrategyRegistry
-from .oem_extractors import BaseOemExtractor, OemExtractorRegistry
-from .update_strategies import BaseUpdateStrategy, UpdateStrategyRegistry
+from .oem_extractors import (
+    BaseLogCollectStrategy,
+    BaseOemExtractor,
+    BaseUpdateStrategy,
+    LogCollectStrategyRegistry,
+    OemExtractorRegistry,
+    UpdateStrategyRegistry,
+)
 
 logger = logging.getLogger(__name__)
 OEM_ENTRY_POINT_PREFIX = "redfish_sdk.oem.v1"

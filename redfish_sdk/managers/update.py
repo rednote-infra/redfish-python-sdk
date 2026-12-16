@@ -29,8 +29,8 @@ from ..models.update import (
     UpdateParameters,
     UpdateServiceCapabilities,
 )
+from .oem_extractors import VendorDetector
 from .oem_providers import OemCategory
-from .update_strategies import VendorDetector
 
 if TYPE_CHECKING:
     from ..client import RedfishClient

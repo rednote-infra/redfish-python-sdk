@@ -21,8 +21,8 @@ The default implementations here match the standard DMTF behaviour:
 publish an OEM ``SpeedRatio``); :meth:`get_drive_temperature_celsius`
 returns ``None`` (DMTF has no top-level drive temperature).
 
-The design mirrors ``log_collect_strategies`` and ``update_strategies``
-so all three multi-vendor packages share one mental model.
+Vendor modules also hold diagnostic and update implementations; this module
+retains shared resource-extraction contracts and helpers.
 """
 from __future__ import annotations
 
