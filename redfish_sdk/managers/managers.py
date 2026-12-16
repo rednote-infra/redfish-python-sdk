@@ -230,7 +230,7 @@ class ManagersManager:
             RedfishValidationError: When the log service does not expose the
                 ``#LogService.CollectDiagnosticData`` action.
         """
-        from .log_collect_strategies import (
+        from .oem_extractors import (
             VendorDetector,
         )
 
@@ -276,7 +276,7 @@ class ManagersManager:
             RedfishException: On download HTTP errors.
         """
         from ..models.logs import LogEntry
-        from .log_collect_strategies import (
+        from .oem_extractors import (
             VendorDetector,
         )
 
@@ -363,7 +363,7 @@ class ManagersManager:
         import time as _time
 
         from ..exceptions import LogCollectFailedError
-        from .log_collect_strategies import (
+        from .oem_extractors import (
             VendorDetector,
         )
 
