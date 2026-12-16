@@ -31,6 +31,8 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from .. import _log_helpers
+from .._log_helpers import COLLECT_ACTION as COLLECT_ACTION
+from .._log_helpers import DEFAULT_DIAGNOSTIC_DATA_TYPE as DEFAULT_DIAGNOSTIC_DATA_TYPE
 
 if TYPE_CHECKING:
     from ...client import RedfishClient
