@@ -14,17 +14,17 @@ from __future__ import annotations
 from typing import Any, Dict
 from unittest.mock import MagicMock
 
-from redfish_sdk.managers.update_strategies import (
+from redfish_sdk.managers.oem_extractors import (
     GenericUpdateStrategy,
     UpdateStrategyRegistry,
     VendorDetector,
 )
-from redfish_sdk.managers.update_strategies.h3c import H3cUpdateStrategy
-from redfish_sdk.managers.update_strategies.inspur import InspurUpdateStrategy
-from redfish_sdk.managers.update_strategies.lenovo import LenovoUpdateStrategy
-from redfish_sdk.managers.update_strategies.nettrix import NettrixUpdateStrategy
-from redfish_sdk.managers.update_strategies.xfusion import XFusionUpdateStrategy
-from redfish_sdk.managers.update_strategies.zte import ZteUpdateStrategy
+from redfish_sdk.managers.oem_extractors.h3c import H3cUpdateStrategy
+from redfish_sdk.managers.oem_extractors.inspur import InspurUpdateStrategy
+from redfish_sdk.managers.oem_extractors.lenovo import LenovoUpdateStrategy
+from redfish_sdk.managers.oem_extractors.nettrix import NettrixUpdateStrategy
+from redfish_sdk.managers.oem_extractors.xfusion import XFusionUpdateStrategy
+from redfish_sdk.managers.oem_extractors.zte import ZteUpdateStrategy
 from redfish_sdk.models.common import RedfishResponse
 
 # ---------------------------------------------------------------------------

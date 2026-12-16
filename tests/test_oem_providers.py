@@ -11,9 +11,13 @@ from unittest.mock import Mock
 import pytest
 
 from redfish_sdk import RedfishClient
-from redfish_sdk.managers.log_collect_strategies import GenericLogCollectStrategy
-from redfish_sdk.managers.oem_extractors import GenericOemExtractor, OemExtractorRegistry
-from redfish_sdk.managers.update_strategies import GenericUpdateStrategy, UpdateStrategyRegistry
+from redfish_sdk.managers.oem_extractors import (
+    GenericLogCollectStrategy,
+    GenericOemExtractor,
+    GenericUpdateStrategy,
+    OemExtractorRegistry,
+    UpdateStrategyRegistry,
+)
 from redfish_sdk.models.common import RedfishResponse
 from redfish_sdk.models.task import Task
 

@@ -27,9 +27,14 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 from ...models.common import RedfishResponse
 from ...models.logs import LogEntry
 from ...models.task import Task
-from .base import FIREWALL_RESOURCE, BaseOemExtractor, manager_oem_resource_uri
-from .log_collect import BaseLogCollectStrategy
-from .update import BaseUpdateStrategy
+from .base import (
+    DEFAULT_UPDATE_PROTOCOL,
+    FIREWALL_RESOURCE,
+    BaseLogCollectStrategy,
+    BaseOemExtractor,
+    BaseUpdateStrategy,
+    manager_oem_resource_uri,
+)
 
 if TYPE_CHECKING:
     from ...client import RedfishClient
@@ -140,11 +145,19 @@ class EnginetechUpdateStrategy(BaseUpdateStrategy):
         self,
         client: RedfishClient,
         image_uri: str,
-        transfer_protocol: str = "HTTP",
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
         targets: Optional[list] = None,
         **kwargs: Any,
     ) -> RedfishResponse:
-        target = self._discover_action_target(client)
+        return super().execute(client, image_uri, transfer_protocol, targets, **kwargs)
+
+    def build_body(
+        self,
+        image_uri: str,
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
+        targets: Optional[list] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
 
         body: Dict[str, Any] = {
             "ImageURI": image_uri,
@@ -179,10 +192,4 @@ class EnginetechUpdateStrategy(BaseUpdateStrategy):
         if oem_public:
             body["Oem"] = {"Public": oem_public}
 
-        logger.info(
-            "EnginetechUpdateStrategy: triggering SimpleUpdate with ImageURI=%s, "
-            "ImageType=%s",
-            image_uri,
-            kwargs.get("image_type"),
-        )
-        return client._http_client.post(target, RedfishResponse, raw_body=body)
+        return body

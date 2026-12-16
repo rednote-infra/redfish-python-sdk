@@ -4,9 +4,14 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Dict, List
 
-from .base import BaseOemExtractor, GenericOemExtractor
-from .log_collect import BaseLogCollectStrategy, GenericLogCollectStrategy
-from .update import BaseUpdateStrategy, GenericUpdateStrategy
+from .base import (
+    BaseLogCollectStrategy,
+    BaseOemExtractor,
+    BaseUpdateStrategy,
+    GenericLogCollectStrategy,
+    GenericOemExtractor,
+    GenericUpdateStrategy,
+)
 
 if TYPE_CHECKING:
     from ...models.managers import Manager

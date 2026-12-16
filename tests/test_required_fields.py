@@ -11,7 +11,7 @@ import requests
 from redfish_sdk import RedfishClient
 from redfish_sdk.exceptions import RedfishMissingAttributeError
 from redfish_sdk.http_client import RedfishHttpClient
-from redfish_sdk.managers.update_strategies import GenericUpdateStrategy
+from redfish_sdk.managers.oem_extractors import GenericUpdateStrategy
 from redfish_sdk.models.actions import ActionDescriptor
 from redfish_sdk.models.chassis import Chassis
 from redfish_sdk.models.common import Collection, Link

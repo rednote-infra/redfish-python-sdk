@@ -29,7 +29,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from ...models.task import Task
-from .log_collect import BaseLogCollectStrategy
+from .base import BaseLogCollectStrategy
 
 if TYPE_CHECKING:
     from ...client import RedfishClient

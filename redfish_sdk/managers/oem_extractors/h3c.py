@@ -37,9 +37,14 @@ from urllib.parse import urlparse, urlunparse
 from ...models.common import Collection, Link, RedfishResponse
 from ...models.managers import Manager
 from ...models.task import Task
-from .base import BaseOemExtractor, read_public_field, to_float
-from .log_collect import BaseLogCollectStrategy
-from .update import BaseUpdateStrategy
+from .base import (
+    DEFAULT_UPDATE_PROTOCOL,
+    BaseLogCollectStrategy,
+    BaseOemExtractor,
+    BaseUpdateStrategy,
+    read_public_field,
+    to_float,
+)
 
 if TYPE_CHECKING:
     from ...client import RedfishClient
@@ -267,11 +272,19 @@ class H3cUpdateStrategy(BaseUpdateStrategy):
         self,
         client: RedfishClient,
         image_uri: str,
-        transfer_protocol: str = "HTTP",
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
         targets: Optional[list] = None,
         **kwargs: Any,
     ) -> RedfishResponse:
-        target = self._discover_action_target(client)
+        return super().execute(client, image_uri, transfer_protocol, targets, **kwargs)
+
+    def build_body(
+        self,
+        image_uri: str,
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
+        targets: Optional[list] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
 
         # H3C embeds credentials in the URI for SFTP/CIFS
         final_uri = self._build_uri_with_credentials(
@@ -311,11 +324,7 @@ class H3cUpdateStrategy(BaseUpdateStrategy):
         if oem_public:
             body["Oem"] = {"Public": oem_public}
 
-        logger.info(
-            "H3cUpdateStrategy: triggering SimpleUpdate with ImageURI=%s",
-            final_uri,
-        )
-        return client._http_client.post(target, RedfishResponse, raw_body=body)
+        return body
 
     @staticmethod
     def _build_uri_with_credentials(

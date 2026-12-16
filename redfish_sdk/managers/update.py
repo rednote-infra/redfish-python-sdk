@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from ..exceptions import RedfishValidationError
+from ..exceptions import RedfishMissingAttributeError, RedfishValidationError
 from ..models.common import Link, RedfishResponse
 from ..models.update import (
     ClientCertificate,
@@ -30,12 +30,14 @@ from ..models.update import (
     UpdateServiceCapabilities,
 )
 from .oem_extractors import VendorDetector
+from .oem_extractors.base import DEFAULT_UPDATE_PROTOCOL
 from .oem_providers import OemCategory
 
 if TYPE_CHECKING:
     from ..client import RedfishClient
 
 logger = logging.getLogger(__name__)
+_SIMPLE_UPDATE_ACTION = "#UpdateService.SimpleUpdate"
 
 
 class UpdateServiceManager:
@@ -301,7 +303,7 @@ class UpdateServiceManager:
     def standard_simple_update(
         self,
         image_uri: str,
-        transfer_protocol: str = "HTTP",
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
         *,
         parameters: Optional[UpdateParameters] = None,
         username: Optional[str] = None,
@@ -310,10 +312,7 @@ class UpdateServiceManager:
         """Invoke the standard SimpleUpdate action without OEM translation."""
         action = self._action("SimpleUpdate")
         validated = self.validate_update_parameters(parameters or UpdateParameters())
-        body: Dict[str, Any] = {
-            "ImageURI": image_uri,
-            "TransferProtocol": transfer_protocol,
-        }
+        body = self._simple_update_body(image_uri, transfer_protocol)
         body.update(validated.model_dump(by_alias=True, exclude_none=True))
         if username is not None:
             body["Username"] = username
@@ -358,7 +357,7 @@ class UpdateServiceManager:
     def simple_update(
         self,
         image_uri: str,
-        transfer_protocol: str = "HTTP",
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
         targets: Optional[list] = None,
         vendor: Optional[str] = None,
         **kwargs: Any,
@@ -397,3 +396,37 @@ class UpdateServiceManager:
         return strategy.execute(
             self._client, image_uri, transfer_protocol, targets, **kwargs
         )
+
+    @staticmethod
+    def _discover_simple_update_target(client: RedfishClient) -> str:
+        """Follow the SimpleUpdate action advertised by the current UpdateService."""
+        service = client._get_update_service()
+        raw = client._http_client.get_raw(service.odata_id)
+        target = raw.get("Actions", {}).get(_SIMPLE_UPDATE_ACTION, {}).get("target")
+        if not isinstance(target, str) or not target.strip():
+            raise RedfishMissingAttributeError("target", _SIMPLE_UPDATE_ACTION, service.odata_id or "")
+        return target
+
+    @staticmethod
+    def _simple_update_body(
+        image_uri: str, transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL, targets: Optional[list] = None
+    ) -> Dict[str, Any]:
+        """Build standard SimpleUpdate defaults without applying vendor policy."""
+        body: Dict[str, Any] = {"ImageURI": image_uri, "TransferProtocol": transfer_protocol}
+        if targets:
+            body["Targets"] = targets
+        return body
+
+    def _execute_simple_update(
+        self,
+        strategy,
+        image_uri: str,
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
+        targets: Optional[list] = None,
+        **kwargs: Any,
+    ) -> RedfishResponse:
+        """Execute one advertised update using the selected OEM request-body policy."""
+        target = strategy._discover_action_target(self._client)
+        body = strategy.build_body(image_uri, transfer_protocol, targets, **kwargs)
+        logger.info("SimpleUpdate: strategy=%s, ImageURI=%s", type(strategy).__name__, image_uri)
+        return self._http.post(target, RedfishResponse, raw_body=body)

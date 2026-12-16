@@ -4,7 +4,15 @@ Each vendor module owns its supported capabilities. Category interfaces remain
 separate so existing registered providers retain their contracts and defaults.
 """
 from .ami import AMI_OEM_VENDOR, AmiOemExtractor
-from .base import GENERIC_OEM_VENDOR, BaseOemExtractor, GenericOemExtractor
+from .base import (
+    GENERIC_OEM_VENDOR,
+    BaseLogCollectStrategy,
+    BaseOemExtractor,
+    BaseUpdateStrategy,
+    GenericLogCollectStrategy,
+    GenericOemExtractor,
+    GenericUpdateStrategy,
+)
 from .enginetech import (
     ENGINETECH_OEM_VENDOR,
     EnginetechLogCollectStrategy,
@@ -14,11 +22,9 @@ from .enginetech import (
 from .h3c import H3cLogCollectStrategy, H3cOemExtractor, H3cUpdateStrategy
 from .inspur import IeitLogCollectStrategy, InspurLogCollectStrategy, InspurOemExtractor, InspurUpdateStrategy
 from .lenovo import LenovoLogCollectStrategy, LenovoOemExtractor, LenovoUpdateStrategy
-from .log_collect import BaseLogCollectStrategy, GenericLogCollectStrategy
 from .nettrix import NettrixOemExtractor, NettrixUpdateStrategy
 from .registry import LogCollectStrategyRegistry, OemExtractorRegistry, UpdateStrategyRegistry
 from .smoothcompute import SmoothcomputeLogCollectStrategy
-from .update import BaseUpdateStrategy, GenericUpdateStrategy
 from .vendor_detect import VendorDetector
 from .xfusion import XFusionLogCollectStrategy, XFusionOemExtractor, XFusionUpdateStrategy
 from .zte import ZteLogCollectStrategy, ZteOemExtractor, ZteUpdateStrategy
