@@ -9,14 +9,17 @@ discovery (no path concatenation), and log_id auto-selection.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, List, Optional
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, List, Optional
 
 from ..exceptions import (
     RedfishException,
     RedfishNotFoundError,
     RedfishValidationError,
 )
+from ..models.common import Link
 from ..models.logs import Log, LogEntry
+from ..models.task import Task
 
 if TYPE_CHECKING:
     from ..client import RedfishClient
@@ -175,3 +178,332 @@ def fetch_log_entries(client: RedfishClient, log: Log) -> List[LogEntry]:
         return []
 
     return client._get_collection(log.entries.odata_id, LogEntry)
+
+DEFAULT_DIAGNOSTIC_DATA_TYPE = "Manager"
+COLLECT_ACTION = "#LogService.CollectDiagnosticData"
+
+
+def _serialise_messages(messages) -> list:
+    """
+    Convert a Task's ``Messages`` list to plain dicts, preserving the fields
+    an operator needs to diagnose a failed collection.
+    """
+    out = []
+    if not messages:
+        return out
+    for m in messages:
+        # ``Message`` model — pydantic ``.model_dump`` if available, else best-
+        # effort attribute copy.
+        if hasattr(m, "model_dump"):
+            try:
+                out.append(m.model_dump(by_alias=True, exclude_none=True))
+                continue
+            except Exception:  # noqa: BLE001
+                pass
+        out.append({
+            "MessageId": getattr(m, "message_id", None),
+            "Message": getattr(m, "message", None),
+            "Severity": getattr(m, "severity", None),
+            "Resolution": getattr(m, "resolution", None),
+        })
+    return out
+
+
+def _format_failure_message(
+    task_id: str, state: str, status: str, messages
+) -> str:
+    """Build a human-readable one-line summary used as the exception text."""
+    serialised = _serialise_messages(messages)
+    highlights = []
+    for m in serialised[-3:]:  # last few messages are usually the most useful
+        mid = m.get("MessageId") or ""
+        msg = m.get("Message") or ""
+        if mid or msg:
+            highlights.append(f"{mid}: {msg}".strip(": "))
+    tail = f" | {' | '.join(highlights)}" if highlights else ""
+    return (
+        f"Diagnostic data collection task {task_id} did not succeed: "
+        f"state={state!r}, status={status!r}{tail}"
+    )
+
+
+# Substrings inside ``Payload.TargetUri`` that identify a diagnostic-data
+# collection task published on the standard TaskService.
+_COLLECT_TARGET_HINTS = (
+    "CollectDiagnosticData",
+    "CollectAllLog",
+    "LogServices.Dump",
+)
+
+
+def _looks_like_collect_task(task: Task) -> bool:
+    """
+    Heuristic: does this Task's Payload target a log-collection action?
+
+    Reads typed :class:`Task` fields (``payload.target_uri`` / ``name``) —
+    no raw-dict indexing.
+    """
+    target = ""
+    if task.payload and task.payload.target_uri:
+        target = task.payload.target_uri
+    if target and any(h in target for h in _COLLECT_TARGET_HINTS):
+        return True
+    # Fallback: the Task's ``Name`` sometimes reveals it (e.g. Inspur uses
+    # "One-click log collection task").
+    name = (task.name or "").lower()
+    return "log collect" in name or "diagnostic" in name
+
+
+def _resolve_task_log_entry(
+    client: RedfishClient,
+    task: Task,
+) -> Optional[LogEntry]:
+    """
+    Best-effort resolution of the LogEntry a collection task produced.
+
+    Strategy:
+    1. If the task itself already carries ``AdditionalDataURI`` (some BMCs
+       inline it), wrap it into a synthetic LogEntry.
+    2. Otherwise inspect the task's ``Payload`` / ``Links.CreatedResources``
+       for a log-entry link and GET it as a :class:`LogEntry`.
+
+    Returns ``None`` when nothing can be resolved; callers then raise a
+    descriptive error.
+    """
+    from ..exceptions import RedfishException
+
+    # Follow a linked log entry when advertised via Links.CreatedResources
+    # or a URI-valued task message argument. Payload.TargetUri describes the
+    # mutation target and must not be mistaken for a produced resource.
+    candidate_links: List[Link] = []
+    if task.links and task.links.created_resources:
+        candidate_links.extend(task.links.created_resources)
+    for message in task.messages or []:
+        for value in message.message_args or []:
+            if _is_uri(value) and "/Entries/" in value:
+                candidate_links.append(Link(**{"@odata.id": value}))
+
+    for link in candidate_links:
+        if not link.odata_id:
+            continue
+        try:
+            return client._http_client.get(link.odata_id, LogEntry)
+        except RedfishException:
+            continue
+    return None
+
+
+_ARTIFACT_KEYS = {
+    "additionaldatauri",
+    "downloaduri",
+    "diagnosticdatauri",
+}
+_ARCHIVE_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".gz", ".zip", ".7z")
+
+
+def _task_versions(client: RedfishClient, task: Task) -> List[Task]:
+    """Return the caller's Task plus a fresh Task resource when available."""
+    versions = [task]
+    if not task.odata_id:
+        return versions
+    try:
+        full = client._http_client.get(task.odata_id, Task)
+    except Exception as exc:  # noqa: BLE001 - artifact discovery is best-effort
+        logger.debug("Could not refresh diagnostic Task %s: %s", task.odata_id, exc)
+        return versions
+    versions.append(_merge_task_context(task, full))
+    return versions
+
+
+def _merge_task_context(source: Task, target: Task) -> Task:
+    """Carry initial-response and artifact context into a polled Task."""
+    for field in (
+        "additional_data_uri",
+        "task_monitor",
+        "payload",
+        "links",
+        "initial_http_status",
+        "initial_location",
+        "initial_content_location",
+        "initial_retry_after",
+        "source_log_service_uri",
+    ):
+        if getattr(target, field, None) is None:
+            setattr(target, field, getattr(source, field, None))
+    return target
+
+
+def _direct_task_artifact_uri(task: Task) -> Optional[str]:
+    if task.additional_data_uri:
+        return task.additional_data_uri
+    payload_uri = _payload_artifact_uri(task)
+    if payload_uri:
+        return payload_uri
+    if (
+        task.initial_content_location
+        and not _is_task_tracking_uri(task.initial_content_location)
+    ):
+        return task.initial_content_location
+    if (
+        task.initial_location
+        and not _is_task_tracking_uri(task.initial_location)
+        and task.initial_http_status != 202
+    ):
+        return task.initial_location
+    for message in task.messages or []:
+        for value in message.message_args or []:
+            if _looks_like_artifact_uri(value):
+                return value
+    return None
+
+
+def _payload_artifact_uri(task: Task) -> Optional[str]:
+    """Read an artifact URI advertised in ``Task.Payload.HttpHeaders``."""
+    if not task.payload or not task.payload.http_headers:
+        return None
+    for header in task.payload.http_headers:
+        name, separator, value = header.partition(":")
+        if not separator or name.strip().lower() not in {
+            "content-location",
+            "location",
+        }:
+            continue
+        uri = value.strip()
+        if _is_uri(uri) and not _is_task_tracking_uri(uri):
+            return uri
+    return None
+
+
+def _task_monitor_artifact_uri(
+    client: RedfishClient, task: Task
+) -> Optional[str]:
+    monitor = task.task_monitor
+    if not monitor or (
+        task.odata_id and monitor.rstrip("/") == task.odata_id.rstrip("/")
+    ):
+        return None
+    try:
+        response = client._http_client._request("GET", monitor)
+    except Exception as exc:  # noqa: BLE001 - monitor may expire after completion
+        logger.debug("Could not inspect diagnostic task monitor %s: %s", monitor, exc)
+        return None
+    if not 200 <= response.status_code < 300:
+        return None
+    content_location = response.headers.get("Content-Location")
+    if content_location:
+        return content_location
+    location = response.headers.get("Location")
+    if location and not _is_task_tracking_uri(location):
+        return location
+    try:
+        return _find_named_artifact_uri(response.json())
+    except (TypeError, ValueError):
+        return None
+
+
+def _find_named_artifact_uri(value: Any) -> Optional[str]:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            normalized = "".join(ch for ch in str(key).lower() if ch.isalnum())
+            if normalized in _ARTIFACT_KEYS and _is_uri(item):
+                return item
+        for item in value.values():
+            found = _find_named_artifact_uri(item)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = _find_named_artifact_uri(item)
+            if found:
+                return found
+    return None
+
+
+def _latest_resulting_log_entry(
+    client: RedfishClient, task: Task
+) -> Optional[LogEntry]:
+    """Find the newest downloadable entry under the task's source LogService."""
+    from ..exceptions import RedfishException
+    from ..models.logs import Log
+
+    log_service_uri = task.source_log_service_uri
+    if not log_service_uri:
+        target = task.payload and task.payload.target_uri
+        if (
+            not target
+            or "CollectDiagnosticData" not in target
+            or "/Actions/" not in target
+        ):
+            return None
+        log_service_uri = target.split("/Actions/", 1)[0]
+    try:
+        log_service = client._http_client.get(log_service_uri, Log)
+    except RedfishException:
+        return None
+    if not log_service.entries or not log_service.entries.odata_id:
+        return None
+    try:
+        entries = client._get_collection(log_service.entries.odata_id, LogEntry)
+    except RedfishException:
+        return None
+    downloadable = [entry for entry in entries if entry.additional_data_uri]
+    task_started = _parse_redfish_timestamp(task.start_time)
+    if task_started is not None:
+        recent = [
+            entry for entry in downloadable
+            if (
+                (
+                    created := _parse_redfish_timestamp(
+                        entry.created or entry.event_timestamp
+                    )
+                ) is not None
+                and created >= task_started
+            )
+        ]
+        if recent:
+            downloadable = recent
+        elif downloadable:
+            logger.debug(
+                "No diagnostic LogEntry timestamp matched Task %s start time; "
+                "falling back to the newest entry advertising AdditionalDataURI",
+                task.odata_id or task.id,
+            )
+    if not downloadable:
+        return None
+    downloadable.sort(
+        key=lambda entry: entry.created or entry.event_timestamp or "",
+        reverse=True,
+    )
+    return downloadable[0]
+
+
+def _is_uri(value: Any) -> bool:
+    return isinstance(value, str) and (
+        value.startswith("/")
+        or value.startswith("http://")
+        or value.startswith("https://")
+    )
+
+
+def _looks_like_artifact_uri(value: Any) -> bool:
+    if not _is_uri(value):
+        return False
+    path = str(value).split("?", 1)[0].lower()
+    return path.endswith(_ARCHIVE_SUFFIXES)
+
+
+def _is_task_tracking_uri(uri: str) -> bool:
+    path = uri.split("?", 1)[0]
+    return "/TaskService/Tasks/" in path or "/TaskService/TaskMonitors/" in path
+
+
+def _parse_redfish_timestamp(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed

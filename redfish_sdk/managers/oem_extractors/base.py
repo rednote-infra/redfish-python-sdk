@@ -1,5 +1,5 @@
 """
-Base OEM extractor and the generic (standard Redfish) implementation.
+OEM strategy contracts, telemetry defaults, and shared extraction helpers.
 
 Each vendor's BMC exposes fan and drive readings under a different Oem
 sub-key with a different casing / spelling (xFusion / Public / Lenovo /
@@ -27,17 +27,25 @@ retains shared resource-extraction contracts and helpers.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, List, Optional
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
+from .. import _log_helpers
 
 if TYPE_CHECKING:
+    from ...client import RedfishClient
+    from ...models.common import RedfishResponse
     from ...models.drive import Drive
     from ...models.managers import Manager
     from ...models.oem import Oem
+    from ...models.task import Task
     from ...models.thermal import Fan, Thermal
 
 logger = logging.getLogger(__name__)
 GENERIC_OEM_VENDOR = "generic"
 FIREWALL_RESOURCE = "Firewall"
+DEFAULT_UPDATE_PROTOCOL = "HTTP"
+SECURE_UPDATE_PROTOCOL = "HTTPS"
 _OEM_VENDOR_KEYS = (
     "Public", "BMC", "xFusion", "Lenovo", "Hpe", "Dell", "gOemCustomeString", "Ami", "Enginetech",
 )
@@ -236,3 +244,133 @@ def to_float(value: Any) -> Optional[float]:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+class BaseLogCollectStrategy:
+    """OEM diagnostic hooks with Manager-owned standard implementations."""
+
+    default_diagnostic_data_type: Optional[str] = None
+
+    def resolve_log_services_odata_id(self, client: RedfishClient, manager_id: Optional[str] = None) -> str:
+        from ..managers import ManagersManager
+
+        return ManagersManager(client)._diagnostic_log_services_uri(manager_id)
+
+    def discover_collect_target(
+        self, client: RedfishClient, log_services_odata_id: str, log_id: Optional[str]
+    ) -> Optional[str]:
+        from ..managers import ManagersManager
+
+        return ManagersManager(client)._diagnostic_collect_target(log_services_odata_id, log_id)
+
+    def trigger(
+        self,
+        client: RedfishClient,
+        log_services_odata_id: str,
+        *,
+        log_id: Optional[str] = None,
+        diagnostic_data_type: Optional[str] = None,
+        oem_params: Optional[Dict[str, Any]] = None,
+        manager_id: Optional[str] = None,
+    ) -> Task:
+        from ..managers import ManagersManager
+
+        return ManagersManager(client)._trigger_diagnostic_data(
+            self,
+            log_services_odata_id,
+            log_id=log_id,
+            diagnostic_data_type=diagnostic_data_type,
+            oem_params=oem_params,
+            manager_id=manager_id,
+        )
+
+    def resolve_diagnostic_data_type(self, diagnostic_data_type: Optional[str]) -> str:
+        if diagnostic_data_type:
+            return diagnostic_data_type
+        return self.default_diagnostic_data_type or _log_helpers.DEFAULT_DIAGNOSTIC_DATA_TYPE
+
+    def build_collect_body(
+        self,
+        diagnostic_data_type: Optional[str] = None,
+        oem_params: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        from ..managers import ManagersManager
+
+        return ManagersManager._diagnostic_collect_body(self, diagnostic_data_type, oem_params)
+
+    build_body = build_collect_body
+
+    def extract_download_uri(self, client: RedfishClient, task: Task) -> Optional[str]:
+        from ..managers import ManagersManager
+
+        return ManagersManager(client)._diagnostic_download_uri(task)
+
+    def wait_until_ready(self, client: RedfishClient, task: Task, poll_interval: int = 5, timeout: int = 1800) -> Task:
+        from ..managers import ManagersManager
+
+        return ManagersManager(client)._wait_for_diagnostic_data(task, poll_interval, timeout)
+
+    def find_existing_task(
+        self, client: RedfishClient, log_services_odata_id: str, manager_id: Optional[str] = None
+    ) -> Optional[Task]:
+        from ..managers import ManagersManager
+
+        return ManagersManager(client)._find_diagnostic_collect_task(log_services_odata_id, manager_id)
+
+    def download_artifact(self, client: RedfishClient, task: Task, output_path: Optional[str] = None) -> bytes | str:
+        from ..managers import ManagersManager
+
+        return ManagersManager(client)._download_diagnostic_artifact(self, task, output_path)
+
+
+class GenericLogCollectStrategy(BaseLogCollectStrategy):
+    """Use Manager-owned standard Redfish diagnostic collection behavior."""
+
+
+class BaseUpdateStrategy(ABC):
+    """OEM update hooks; action discovery and HTTP execution belong to the Manager."""
+
+    def _discover_action_target(self, client: RedfishClient) -> str:
+        from ..update import UpdateServiceManager
+
+        return UpdateServiceManager._discover_simple_update_target(client)
+
+    def build_body(
+        self,
+        image_uri: str,
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
+        targets: Optional[list] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        from ..update import UpdateServiceManager
+
+        return UpdateServiceManager._simple_update_body(image_uri, transfer_protocol, targets)
+
+    @abstractmethod
+    def execute(
+        self,
+        client: RedfishClient,
+        image_uri: str,
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
+        targets: Optional[list] = None,
+        **kwargs: Any,
+    ) -> RedfishResponse:
+        from ..update import UpdateServiceManager
+
+        return UpdateServiceManager(client)._execute_simple_update(
+            self, image_uri, transfer_protocol, targets, **kwargs
+        )
+
+
+class GenericUpdateStrategy(BaseUpdateStrategy):
+    """Keep the public update executor while using Manager-owned standard I/O."""
+
+    def execute(
+        self,
+        client: RedfishClient,
+        image_uri: str,
+        transfer_protocol: str = DEFAULT_UPDATE_PROTOCOL,
+        targets: Optional[list] = None,
+        **kwargs: Any,
+    ) -> RedfishResponse:
+        return super().execute(client, image_uri, transfer_protocol, targets, **kwargs)

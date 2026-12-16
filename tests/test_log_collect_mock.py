@@ -36,7 +36,7 @@ from redfish_sdk import (
     RedfishValidationError,
 )
 from redfish_sdk.exceptions import RedfishException
-from redfish_sdk.managers.log_collect_strategies import (
+from redfish_sdk.managers.oem_extractors import (
     EnginetechLogCollectStrategy,
     GenericLogCollectStrategy,
     H3cLogCollectStrategy,
@@ -1232,7 +1232,7 @@ class TestFindExistingTaskDiscovery(VendorRestoreMixin):
         _force_vendor("generic")
         strategy = client._managers  # placeholder just to satisfy signature
 
-        from redfish_sdk.managers.log_collect_strategies import (
+        from redfish_sdk.managers.oem_extractors import (
             GenericLogCollectStrategy,
         )
         strategy = GenericLogCollectStrategy()
@@ -1272,7 +1272,7 @@ class TestFindExistingTaskDiscovery(VendorRestoreMixin):
     def test_generic_returns_none_when_no_collect_task(self) -> None:
         client = _make_client()
         _force_vendor("generic")
-        from redfish_sdk.managers.log_collect_strategies import (
+        from redfish_sdk.managers.oem_extractors import (
             GenericLogCollectStrategy,
         )
         strategy = GenericLogCollectStrategy()
@@ -1286,7 +1286,7 @@ class TestFindExistingTaskDiscovery(VendorRestoreMixin):
     def test_zte_does_not_reuse_completed_progress(self) -> None:
         client = _make_client()
         _force_vendor("zte")
-        from redfish_sdk.managers.log_collect_strategies import ZteLogCollectStrategy
+        from redfish_sdk.managers.oem_extractors import ZteLogCollectStrategy
 
         strategy = ZteLogCollectStrategy()
 
@@ -1315,7 +1315,7 @@ class TestFindExistingTaskDiscovery(VendorRestoreMixin):
     def test_zte_reuses_running_progress(self) -> None:
         client = _make_client()
         _force_vendor("zte")
-        from redfish_sdk.managers.log_collect_strategies import ZteLogCollectStrategy
+        from redfish_sdk.managers.oem_extractors import ZteLogCollectStrategy
 
         strategy = ZteLogCollectStrategy()
 
@@ -1345,7 +1345,7 @@ class TestFindExistingTaskDiscovery(VendorRestoreMixin):
     def test_zte_returns_none_when_progress_failed(self) -> None:
         client = _make_client()
         _force_vendor("zte")
-        from redfish_sdk.managers.log_collect_strategies import ZteLogCollectStrategy
+        from redfish_sdk.managers.oem_extractors import ZteLogCollectStrategy
 
         strategy = ZteLogCollectStrategy()
 
@@ -2466,7 +2466,7 @@ class TestZteStrategy(VendorRestoreMixin):
         )
 
         with patch(
-            "redfish_sdk.managers.log_collect_strategies.zte.time.sleep"
+            "redfish_sdk.managers.oem_extractors.zte.time.sleep"
         ):
             finished = ZteLogCollectStrategy().wait_until_ready(
                 client, task, poll_interval=1, timeout=5
@@ -2642,7 +2642,7 @@ class TestLogEntryModel(unittest.TestCase):
 class TestLogCollectModels(unittest.TestCase):
     """
     Contract tests for the models that replaced ``get_raw`` calls inside
-    log_collect_strategies. If any BMC shape drifts, these should fail
+    oem_extractors. If any BMC shape drifts, these should fail
     before a real device does.
     """
 
@@ -2786,7 +2786,7 @@ class TestVendorDetectSmoothcompute(unittest.TestCase):
     """The Vendor / Manufacturer keyword table must recognise smoothcompute."""
 
     def test_smoothcompute_in_keyword_table(self) -> None:
-        from redfish_sdk.managers.update_strategies.vendor_detect import (
+        from redfish_sdk.managers.oem_extractors.vendor_detect import (
             _VENDOR_KEYWORDS,
         )
         self.assertIn("smoothcompute", _VENDOR_KEYWORDS)

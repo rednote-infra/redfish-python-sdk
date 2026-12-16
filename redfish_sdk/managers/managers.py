@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from http import HTTPStatus
-from typing import TYPE_CHECKING, List, Optional, Type, TypeVar
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, TypeVar
 from urllib.parse import urlsplit
 
 from .. import models
@@ -56,6 +56,18 @@ from ..models.managers import (
 )
 from ..models.oem import Bmc
 from ..models.task import Task
+from ._log_helpers import (
+    COLLECT_ACTION,
+    _direct_task_artifact_uri,
+    _format_failure_message,
+    _latest_resulting_log_entry,
+    _looks_like_collect_task,
+    _merge_task_context,
+    _resolve_task_log_entry,
+    _serialise_messages,
+    _task_monitor_artifact_uri,
+    _task_versions,
+)
 from ._request_helpers import compact_optional_fields
 from .oem_extractors import OemExtractorRegistry
 from .oem_extractors.base import read_oem_service_link
@@ -1026,3 +1038,269 @@ class ManagersManager:
             manager_id, "sol_source_control_info", None,
             SolSourceControlInfo, "SOLSourceControlInfo"
         )
+
+    def _diagnostic_log_services_uri(self, manager_id: Optional[str] = None) -> str:
+        """
+        Return the LogServices collection used by this strategy.
+
+        Diagnostic logs normally live below a Manager, so that remains the
+        default.  A vendor can override this hook when its collection action
+        is exposed below another Redfish resource (for example, Enginetech
+        publishes BlackBox below ComputerSystem).
+        """
+        from ._log_helpers import require_log_services_link
+
+        manager = self._client.get_manager(manager_id)
+        return require_log_services_link(manager, f"Manager {manager.id!r}")
+
+    def _diagnostic_collect_target(self, log_services_odata_id: str, log_id: Optional[str]) -> Optional[str]:
+        """
+        Return the action URL used to trigger collection, or ``None``.
+
+        Standard behaviour: resolve a single LogService (auto-selecting the
+        only one exposing ``CollectDiagnosticData`` when ``log_id`` is None)
+        and return its action target. Vendors that publish a collection-level
+        OEM action override this.
+        """
+        from ..exceptions import RedfishException, RedfishValidationError
+        from ..models.logs import Log
+        from ._log_helpers import _describe_services, resolve_log_service
+        from .systems import _extract_action_target
+
+        if log_id is not None:
+            log = resolve_log_service(self._client, log_services_odata_id, log_id)
+            return _extract_action_target(log.actions, COLLECT_ACTION)
+
+        services = self._client._get_collection(log_services_odata_id, Log)
+        if not services:
+            raise RedfishException(HTTPStatus.NOT_FOUND.value, f"No log services found under {log_services_odata_id}")
+        if len(services) == 1:
+            return _extract_action_target(services[0].actions, COLLECT_ACTION)
+
+        supported = []
+        for svc in services:
+            if not svc.odata_id:
+                continue
+            try:
+                full = self._client._http_client.get(svc.odata_id, Log)
+            except RedfishException:
+                continue
+            if _extract_action_target(full.actions, COLLECT_ACTION):
+                supported.append(full)
+
+        if len(supported) == 1:
+            logger.info(
+                "Auto-selected log service %r for CollectDiagnosticData",
+                supported[0].id,
+            )
+            return _extract_action_target(supported[0].actions, COLLECT_ACTION)
+        if not supported:
+            raise RedfishValidationError(
+                f"No log service under {log_services_odata_id} exposes "
+                f"{COLLECT_ACTION}. Available: {_describe_services(services)}"
+            )
+        raise RedfishValidationError(
+            f"Multiple log services support CollectDiagnosticData, "
+            f"please specify log_id. Candidates: {_describe_services(supported)}"
+        )
+
+    def _trigger_diagnostic_data(
+        self,
+        strategy,
+        log_services_odata_id: str,
+        *,
+        log_id: Optional[str] = None,
+        diagnostic_data_type: Optional[str] = None,
+        oem_params: Optional[Dict[str, Any]] = None,
+        manager_id: Optional[str] = None,
+    ) -> Task:
+        """
+        Trigger collection and return a Task. Standard: discover the action
+        target, build the body, POST it and parse a Redfish Task.
+
+        Vendors whose trigger response is not a Redfish Task (e.g. ZTE returns
+        a plain success message and tracks progress separately) override this
+        and return a synthetic Task carrying the context they need later.
+        """
+        from ..exceptions import RedfishValidationError
+
+        target = strategy.discover_collect_target(self._client, log_services_odata_id, log_id)
+        if not target:
+            raise RedfishValidationError(
+                f"No diagnostic-data collection action found under "
+                f"{log_services_odata_id} (strategy={type(strategy).__name__})"
+            )
+        body = strategy.build_collect_body(diagnostic_data_type, oem_params)
+        logger.info("Collect trigger POST %s body=%s", target, body)
+        task = self._client._http_client.post(target, Task, raw_body=body)
+        if COLLECT_ACTION.removeprefix("#") in target and "/Actions/" in target:
+            task.source_log_service_uri = target.split("/Actions/", 1)[0]
+        return task
+
+    @staticmethod
+    def _diagnostic_collect_body(
+        strategy,
+        diagnostic_data_type: Optional[str] = None,
+        oem_params: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Build the trigger request body. Standard: DMTF CollectDiagnosticData.
+        """
+        body: Dict[str, Any] = {
+            "DiagnosticDataType": strategy.resolve_diagnostic_data_type(diagnostic_data_type),
+        }
+        if oem_params:
+            body.update(oem_params)
+        return body
+
+    def _diagnostic_download_uri(self, task: Task) -> Optional[str]:
+        """
+        Locate the diagnostic-data artifact URI from a finished task.
+
+        Standard behaviour checks every URI source advertised by the
+        operation: the initial response, completed Task, task monitor,
+        Task messages, linked resources, and the resulting LogEntry.
+        Returns ``None`` when unresolved.
+        """
+        task_versions = _task_versions(self._client, task)
+
+        for candidate in task_versions:
+            uri = _direct_task_artifact_uri(candidate)
+            if uri:
+                return uri
+
+        for candidate in task_versions:
+            uri = _task_monitor_artifact_uri(self._client, candidate)
+            if uri:
+                return uri
+
+        for candidate in task_versions:
+            entry = _resolve_task_log_entry(self._client, candidate)
+            if entry is not None and entry.additional_data_uri:
+                return entry.additional_data_uri
+
+        for candidate in task_versions:
+            entry = _latest_resulting_log_entry(self._client, candidate)
+            if entry is not None and entry.additional_data_uri:
+                return entry.additional_data_uri
+        return None
+
+    def _wait_for_diagnostic_data(self, task: Task, poll_interval: int = 5, timeout: int = 1800) -> Task:
+        """
+        Block until the collection is ready, then return the finished task.
+
+        Standard behaviour polls the Redfish TaskService via
+        ``wait_for_task`` and validates the terminal state. Vendors whose
+        progress is tracked outside TaskService (e.g. ZTE's bespoke
+        ``Dump/Progress`` endpoint) override this.
+
+        Raises:
+            LogCollectFailedError: When the task ends in a non-OK terminal
+                state; carries the full BMC messages for diagnosis.
+            RedfishException: When there is no Task id to poll.
+        """
+        from ..exceptions import LogCollectFailedError, RedfishException
+
+        # Prefer the id parsed from ``@odata.id`` because some BMCs
+        # (smoothcompute 6415 X2, observed in the wild) put a human-friendly
+        # name — e.g. "CollectBlackBox" — into the ``Id`` field of the trigger
+        # response while the actual TaskService key sits in the URL path
+        # (``/redfish/v1/TaskService/Tasks/1``). Falling back to ``task.id``
+        # keeps compatibility with BMCs that populate it correctly.
+        task_id: Optional[str] = None
+        if task.odata_id:
+            tail = task.odata_id.rstrip("/").rsplit("/", 1)[-1]
+            if tail:
+                task_id = tail
+        if not task_id:
+            task_id = task.id
+        if not task_id:
+            raise RedfishException(
+                500,
+                "Collection did not return a Task id; cannot poll for completion",
+            )
+
+        finished = self._client.wait_for_task(task_id, poll_interval, timeout)
+        state = finished.task_state or ""
+        status = finished.task_status or ""
+        if state != "Completed" or (status and status != "OK"):
+            raise LogCollectFailedError(
+                _format_failure_message(task_id, state, status, finished.messages),
+                task_id=str(task_id),
+                task_state=state,
+                task_status=status,
+                messages=_serialise_messages(finished.messages),
+            )
+        return _merge_task_context(task, finished)
+
+    def _find_diagnostic_collect_task(
+        self,
+        log_services_odata_id: str,
+        manager_id: Optional[str] = None,
+    ) -> Optional[Task]:
+        """
+        Return the most recent collection task on the BMC, or ``None``.
+
+        The default implementation walks ``/redfish/v1/TaskService/Tasks`` and
+        keeps tasks whose ``Payload.TargetUri`` targets a
+        ``CollectDiagnosticData`` action; the newest match (by ``StartTime``
+        when available, else by id) is returned. This lets
+        :meth:`ManagersManager.collect_and_download_diagnostic_data` reuse a
+        prior artifact instead of triggering a redundant (or failing) run.
+
+        Vendors whose progress is not exposed via TaskService (e.g. ZTE)
+        override this. Returning ``None`` means "no prior task to reuse; go
+        ahead and trigger a fresh collection".
+        """
+        from ..exceptions import RedfishException
+
+        try:
+            tasks = self._client.get_tasks()
+        except RedfishException as exc:
+            logger.debug("find_existing_task: enumerate failed: %s", exc)
+            return None
+
+        matches: list = []
+        for t in tasks:
+            if not t.odata_id:
+                continue
+            try:
+                # Fetch the full Task resource — the collection listing often
+                # omits Payload / Links.
+                full = self._client._http_client.get(t.odata_id, Task)
+            except RedfishException:
+                continue
+            if _looks_like_collect_task(full):
+                matches.append((full.start_time or "", full))
+
+        if not matches:
+            return None
+
+        matches.sort(key=lambda x: x[0], reverse=True)
+        newest = matches[0][1]
+        logger.info(
+            "find_existing_task: reusing Task %s (state=%s)",
+            newest.odata_id,
+            newest.task_state,
+        )
+        return newest
+
+    def _download_diagnostic_artifact(self, strategy, task: Task, output_path: Optional[str] = None) -> bytes | str:
+        """
+        Download the produced bundle. Standard: resolve ``AdditionalDataURI``
+        then GET it. Vendors with a POST-download action override this.
+
+        Raises:
+            RedfishValidationError: When no artifact URI can be resolved.
+        """
+        from ..exceptions import RedfishValidationError
+
+        uri = strategy.extract_download_uri(self._client, task)
+        if not uri:
+            raise RedfishValidationError(
+                "Could not resolve a diagnostic-data download URI "
+                "from the initial response, task monitor, completed task, "
+                "task messages, or resulting LogEntry"
+            )
+        logger.info("Downloading diagnostic data from %s", uri)
+        return self._client._http_client.download(uri, output_path)

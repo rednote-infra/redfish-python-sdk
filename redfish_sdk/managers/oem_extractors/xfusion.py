@@ -35,9 +35,15 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from ...models.common import RedfishResponse
 from ...models.task import Task
-from .base import BaseOemExtractor, read_vendor_field, to_float
-from .log_collect import BaseLogCollectStrategy, _format_failure_message, _merge_task_context, _serialise_messages
-from .update import BaseUpdateStrategy
+from .._log_helpers import _format_failure_message, _merge_task_context, _serialise_messages
+from .base import (
+    SECURE_UPDATE_PROTOCOL,
+    BaseLogCollectStrategy,
+    BaseOemExtractor,
+    BaseUpdateStrategy,
+    read_vendor_field,
+    to_float,
+)
 
 if TYPE_CHECKING:
     from ...client import RedfishClient
@@ -207,11 +213,19 @@ class XFusionUpdateStrategy(BaseUpdateStrategy):
         self,
         client: RedfishClient,
         image_uri: str,
-        transfer_protocol: str = "HTTPS",
+        transfer_protocol: str = SECURE_UPDATE_PROTOCOL,
         targets: Optional[list] = None,
         **kwargs: Any,
     ) -> RedfishResponse:
-        target = self._discover_action_target(client)
+        return super().execute(client, image_uri, transfer_protocol, targets, **kwargs)
+
+    def build_body(
+        self,
+        image_uri: str,
+        transfer_protocol: str = SECURE_UPDATE_PROTOCOL,
+        targets: Optional[list] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
 
         body: Dict[str, Any] = {
             "ImageURI": image_uri,
@@ -226,8 +240,4 @@ class XFusionUpdateStrategy(BaseUpdateStrategy):
         if kwargs.get("module_array"):
             body["ModuleArray"] = kwargs["module_array"]
 
-        logger.info(
-            "XFusionUpdateStrategy: triggering SimpleUpdate with ImageURI=%s",
-            image_uri,
-        )
-        return client._http_client.post(target, RedfishResponse, raw_body=body)
+        return body

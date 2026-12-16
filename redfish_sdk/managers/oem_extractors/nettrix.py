@@ -22,8 +22,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from ...models.common import RedfishResponse
-from .base import BaseOemExtractor, read_public_field, to_float
-from .update import BaseUpdateStrategy
+from .base import SECURE_UPDATE_PROTOCOL, BaseOemExtractor, BaseUpdateStrategy, read_public_field, to_float
 
 if TYPE_CHECKING:
     from ...client import RedfishClient
@@ -60,11 +59,19 @@ class NettrixUpdateStrategy(BaseUpdateStrategy):
         self,
         client: RedfishClient,
         image_uri: str,
-        transfer_protocol: str = "HTTPS",
+        transfer_protocol: str = SECURE_UPDATE_PROTOCOL,
         targets: Optional[list] = None,
         **kwargs: Any,
     ) -> RedfishResponse:
-        target = self._discover_action_target(client)
+        return super().execute(client, image_uri, transfer_protocol, targets, **kwargs)
+
+    def build_body(
+        self,
+        image_uri: str,
+        transfer_protocol: str = SECURE_UPDATE_PROTOCOL,
+        targets: Optional[list] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
 
         body: Dict[str, Any] = {
             "ImageURI": image_uri,
@@ -77,8 +84,4 @@ class NettrixUpdateStrategy(BaseUpdateStrategy):
         if "preserve_config" in kwargs:
             body["SaveConfig"] = bool(kwargs["preserve_config"])
 
-        logger.info(
-            "NettrixUpdateStrategy: triggering SimpleUpdate with ImageURI=%s",
-            image_uri,
-        )
-        return client._http_client.post(target, RedfishResponse, raw_body=body)
+        return body
