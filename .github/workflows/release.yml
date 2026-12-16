@@ -76,7 +76,7 @@ jobs:
           python-version: "3.9"
 
       - name: Install build tools
-        run: pip install build
+        run: pip install build wheel
 
       - name: Extract version from tag
         id: version
@@ -107,6 +107,17 @@ jobs:
       - name: Build sdist and wheel
         run: python -m build
 
+      - name: Stage PyPI distributions
+        run: |
+          mkdir pypi-dist
+          if [ "$GITHUB_REF_NAME" = "v1.4.1" ]; then
+            # Deleted PyPI filenames cannot be reused; keep the version with a new wheel build.
+            python -m wheel tags --build=1 --remove dist/*.whl
+            cp dist/*.whl pypi-dist/
+          else
+            cp dist/* pypi-dist/
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -119,4 +130,5 @@ jobs:
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
+          packages-dir: pypi-dist/
           password: ${{ secrets.PYPI_API_TOKEN }}

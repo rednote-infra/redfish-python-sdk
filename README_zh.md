@@ -29,8 +29,8 @@ pip install redfish-python-sdk
 pip install git+https://github.com/rednote-infra/redfish-python-sdk.git
 
 # Install a specific version
-pip install redfish-python-sdk==1.4.2
-pip install git+https://github.com/rednote-infra/redfish-python-sdk.git@v1.4.2
+pip install redfish-python-sdk==1.4.1
+pip install git+https://github.com/rednote-infra/redfish-python-sdk.git@v1.4.1
 ```
 
 ## 快速开始
