@@ -80,3 +80,18 @@ assert type(LogCollectStrategyRegistry.get('ieit')).__name__ == 'IeitLogCollectS
 assert type(UpdateStrategyRegistry.get('enginetech')).__name__ == 'EnginetechUpdateStrategy'
 """
     subprocess.run([sys.executable, "-c", script, *modules], check=True, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("package, base_name, other_base", [
+    ("log_collect_strategies", "BaseLogCollectStrategy", "BaseUpdateStrategy"),
+    ("update_strategies", "BaseUpdateStrategy", "BaseLogCollectStrategy"),
+])
+def test_legacy_package_base_and_wildcard_exports_keep_category_contract(package, base_name, other_base):
+    canonical = importlib.import_module("redfish_sdk.managers.oem_extractors")
+    namespace = {}
+    exec(f"from redfish_sdk.managers.{package} import base", namespace)
+    assert getattr(namespace["base"], base_name) is getattr(canonical, base_name)
+    exec(f"from redfish_sdk.managers.{package} import *", namespace)
+    assert namespace[base_name] is getattr(canonical, base_name)
+    assert other_base not in namespace
+    assert importlib.util.find_spec(f"redfish_sdk.managers.{package}").name == f"redfish_sdk.managers.{package}"
