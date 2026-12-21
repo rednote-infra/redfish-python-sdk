@@ -26,7 +26,7 @@ Product="6415 X2")
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterator, Optional
 
 from ...models.task import Task
 from .base import BaseLogCollectStrategy
@@ -43,13 +43,51 @@ _COLLECT_ACTION = "#DiagnosticService.CollectBlackInfo"
 _DOWNLOAD_ACTION = "#DiagnosticService.DownloadBlackInfo"
 
 
+def _absolute_action_target(target: Optional[str], base_url: str) -> Optional[str]:
+    """Return an invokable action target.
+
+    Absolute paths and URLs are returned unchanged (the layout verified on
+    real hardware). A relative target is resolved against the resource that
+    advertised it.
+    """
+    if not target:
+        return None
+    if target.startswith(("/", "http://", "https://")):
+        return target
+    return f"{base_url.rstrip('/')}/{target.lstrip('/')}"
+
+
+def _iter_oem_blocks(manager: Any) -> Iterator[Dict[str, Any]]:
+    """Yield every raw ``Oem.<vendor>`` block published by a Manager."""
+    oem = getattr(manager, "oem", None)
+    if oem is not None:
+        for value in (oem.model_extra or {}).values():
+            if isinstance(value, dict):
+                yield value
+        bmc = getattr(oem, "bmc", None)
+        bmc_extra = getattr(bmc, "model_extra", None) or {}
+        if bmc_extra:
+            yield bmc_extra
+    raw_oem = (getattr(manager, "model_extra", None) or {}).get("Oem")
+    if isinstance(raw_oem, dict):
+        for value in raw_oem.values():
+            if isinstance(value, dict):
+                yield value
+
+
 class SmoothcomputeLogCollectStrategy(BaseLogCollectStrategy):
     """
     Log-collect strategy for smoothcompute servers.
 
-    Trigger + download live on ``Manager.Oem.BMC.DiagnosticService``; the
-    trigger response is a standard Redfish Task, so wait / progress reuse
+    Trigger + download live on the OEM ``DiagnosticService`` of a Manager;
+    the trigger response is a standard Redfish Task, so wait / progress reuse
     the base ``wait_until_ready`` (TaskService polling) unchanged.
+
+    Two publication layouts are observed in the field and both are
+    supported: a standalone ``{manager}/DiagnosticService`` sub-resource
+    (verified end-to-end on a 6415 X2 BMC) and the same service inlined in
+    ``{manager}.Oem.<vendor>.DiagnosticService`` (rebranded SKUs such as
+    YLX Y742, where the sub-resource URI answers 404).
     """
 
     def discover_collect_target(
@@ -92,7 +130,7 @@ class SmoothcomputeLogCollectStrategy(BaseLogCollectStrategy):
         if not target:
             raise RedfishValidationError(
                 f"smoothcompute BMC does not expose {_DOWNLOAD_ACTION} on "
-                f"{manager_url}/{_DIAG_SUBPATH}"
+                f"{manager_url}/{_DIAG_SUBPATH} nor in the Manager OEM block"
             )
         logger.info("smoothcompute ExportBlackBox -> %s", target)
         return client._http_client.download_via_post(target, output_path)
@@ -126,17 +164,92 @@ class SmoothcomputeLogCollectStrategy(BaseLogCollectStrategy):
         manager_url: str,
         action_name: str,
     ) -> Optional[str]:
+        """
+        Resolve an action published by the OEM DiagnosticService of a Manager.
+
+        The standalone sub-resource is tried first; the inline
+        ``Manager.Oem.<vendor>.DiagnosticService`` block is the fallback for
+        BMCs that only publish the service inside the OEM object.
+        """
         from ...exceptions import RedfishException
         from ...models.log_collect import DiagnosticService
 
-        diag_url = f"{manager_url.rstrip('/')}/{_DIAG_SUBPATH}"
+        manager_url = manager_url.rstrip("/")
+        diag_url = f"{manager_url}/{_DIAG_SUBPATH}"
         try:
             diag = client._http_client.get(diag_url, DiagnosticService)
         except RedfishException as exc:
-            logger.warning("GET %s failed: %s", diag_url, exc)
+            logger.info(
+                "GET %s unavailable (%s); trying the Manager OEM block",
+                diag_url, exc,
+            )
+            diag = None
+        action = diag.action(action_name) if diag is not None else None
+        if action is not None:
+            target = _absolute_action_target(action.target, diag_url)
+            if target:
+                return target
+        return SmoothcomputeLogCollectStrategy._embedded_diag_action_target(
+            client, manager_url, action_name
+        )
+
+    @staticmethod
+    def _embedded_diag_action_target(
+        client: RedfishClient,
+        manager_url: str,
+        action_name: str,
+    ) -> Optional[str]:
+        """
+        Resolve an action from ``Manager.Oem.<vendor>.DiagnosticService``.
+
+        The embedded block may inline the ``Actions`` map or advertise only a
+        link, in which case the link is followed.
+        """
+        from ...exceptions import RedfishException
+        from ...models.log_collect import DiagnosticService
+        from ...models.managers import Manager
+
+        try:
+            manager = client._http_client.get(manager_url, Manager)
+        except RedfishException as exc:
+            logger.warning("GET %s failed: %s", manager_url, exc)
             return None
-        action = diag.action(action_name)
-        return action.target if action else None
+
+        for block in _iter_oem_blocks(manager):
+            embedded = block.get(_DIAG_SUBPATH)
+            if not isinstance(embedded, dict):
+                continue
+            base_url = embedded.get("@odata.id") or manager_url
+            if isinstance(embedded.get("Actions"), dict):
+                try:
+                    diag = DiagnosticService.model_validate(embedded)
+                except Exception as exc:  # noqa: BLE001 - vendor shapes vary
+                    logger.debug(
+                        "Embedded DiagnosticService at %s did not parse: %s",
+                        base_url, exc,
+                    )
+                    continue
+            else:
+                link = embedded.get("@odata.id")
+                if not isinstance(link, str) or not link:
+                    continue
+                try:
+                    diag = client._http_client.get(link, DiagnosticService)
+                except RedfishException as exc:
+                    logger.warning("GET %s failed: %s", link, exc)
+                    continue
+                base_url = link
+            action = diag.action(action_name)
+            if action is None:
+                continue
+            target = _absolute_action_target(action.target, base_url)
+            if target:
+                logger.info(
+                    "smoothcompute %s resolved from the Manager OEM block (%s)",
+                    action_name, base_url,
+                )
+                return target
+        return None
 
     @staticmethod
     def _task_manager_url(client: RedfishClient, task: Task) -> str:
