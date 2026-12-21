@@ -135,6 +135,21 @@ def manager_oem_resource_uri(manager: Manager, vendor_key: str, resource_name: s
     return f"{manager.odata_id.rstrip('/')}/Oem/{vendor_key}/{resource_name}"
 
 
+def _oem_link_uri(value: Any) -> Optional[str]:
+    """Return a non-empty URI from a Link object, link dict, or scalar string."""
+    if isinstance(value, str):
+        uri = value.strip()
+        return uri or None
+    if isinstance(value, dict):
+        uri = value.get("@odata.id")
+    else:
+        uri = getattr(value, "odata_id", None)
+    if isinstance(uri, str):
+        uri = uri.strip()
+        return uri or None
+    return None
+
+
 def read_oem_service_link(
     manager: Manager, attr: str, fallback_attr: Optional[str], resource_label: str,
 ) -> Optional[str]:
@@ -146,9 +161,9 @@ def read_oem_service_link(
         attributes.append(fallback_attr)
     if manager.oem and manager.oem.bmc:
         for name in attributes:
-            link = getattr(manager.oem.bmc, name, None)
-            if link is not None and link.odata_id:
-                return link.odata_id
+            uri = _oem_link_uri(getattr(manager.oem.bmc, name, None))
+            if uri:
+                return uri
 
     # Vendor blocks may contain properties not retained in the merged view.
     raw_oem = (getattr(manager, "model_extra", None) or {}).get("Oem") or {}
@@ -166,9 +181,9 @@ def read_oem_service_link(
             blocks.append(block)
     for block in blocks:
         for name in names:
-            link = block.get(name)
-            if isinstance(link, dict) and link.get("@odata.id"):
-                return link["@odata.id"]
+            uri = _oem_link_uri(block.get(name))
+            if uri:
+                return uri
     return None
 
 
