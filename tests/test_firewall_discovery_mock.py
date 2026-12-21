@@ -267,3 +267,31 @@ def test_public_collection_getters_delegate_to_manager(oem_client, monkeypatch):
         monkeypatch.setattr(client._managers, name, operation, raising=False)
         assert getattr(client, "get_" + name)("Self") == []
         operation.assert_called_once_with("Self")
+
+
+@pytest.mark.parametrize(
+    ("service_key", "method_name", "uri", "payload"),
+    [
+        ("SnmpService", "get_snmp_service", "/custom/snmp", {"@odata.id": "/custom/snmp", "SnmpV2CEnable": True}),
+        ("SyslogService", "get_syslog_service", "/custom/syslog", {"@odata.id": "/custom/syslog", "ServiceEnabled": True}),
+    ],
+)
+@pytest.mark.parametrize("scope", ["top", "Public", "Ami"])
+def test_named_service_links_accept_plain_string_uris(oem_client, scope, service_key, method_name, uri, payload):
+    client, manager, routes, requests = oem_client
+    oem = {service_key: uri} if scope == "top" else {scope: {service_key: uri}}
+    manager.oem = Manager.model_validate({"Oem": oem}).oem
+    routes[uri] = payload
+
+    service = getattr(client, method_name)()
+
+    assert service.odata_id == uri
+    assert requests == [uri]
+
+
+def test_named_service_link_ignores_blank_scalar_uri(oem_client):
+    client, manager, _, requests = oem_client
+    manager.oem = Manager.model_validate({"Oem": {"SnmpService": "   "}}).oem
+    with pytest.raises(RedfishNotFoundError):
+        client.get_snmp_service()
+    assert requests == []
