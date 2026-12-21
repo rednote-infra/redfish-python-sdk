@@ -28,7 +28,10 @@ _VENDOR_KEYWORDS: Dict[str, List[str]] = {
     "lenovo": ["lenovo", "\u8054\u60f3"],
     # Vendor and System.Manufacturer both report "smoothcompute" on the
     # 6415 X2 family and similar SKUs.
-    "smoothcompute": ["smoothcompute", "\u987a\u7b97"],
+    # Rebranded SKUs built on the same BMC stack advertise a different
+    # manufacturer string (observed: "YLX" on Y742), so every known spelling
+    # of the family routes to the same OEM log-collect strategy.
+    "smoothcompute": ["smoothcompute", "\u987a\u7b97", "ylx"],
 }
 
 
