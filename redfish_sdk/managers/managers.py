@@ -1199,7 +1199,11 @@ class ManagersManager:
                 state; carries the full BMC messages for diagnosis.
             RedfishException: When there is no Task id to poll.
         """
-        from ..exceptions import LogCollectFailedError, RedfishException
+        from ..exceptions import (
+            LogCollectFailedError,
+            RedfishException,
+            RedfishNotFoundError,
+        )
 
         # Prefer the id parsed from ``@odata.id`` because some BMCs
         # (smoothcompute 6415 X2, observed in the wild) put a human-friendly
@@ -1220,7 +1224,24 @@ class ManagersManager:
                 "Collection did not return a Task id; cannot poll for completion",
             )
 
-        finished = self._client.wait_for_task(task_id, poll_interval, timeout)
+        # Poll the Task resource URI directly when the trigger response
+        # carried one. Enumerating /TaskService/Tasks costs an extra round
+        # trip per poll and is a failure point on BMCs whose collection
+        # members are link-only placeholders (they fail strict Task
+        # validation). The bare id stays the fallback for BMCs that do not
+        # advertise a retrievable Task URI.
+        finished: Optional[Task] = None
+        task_uri = task.odata_id if (task.odata_id or "").startswith("/") else None
+        if task_uri:
+            try:
+                finished = self._client.wait_for_task(task_uri, poll_interval, timeout)
+            except RedfishNotFoundError as exc:
+                logger.warning(
+                    "Task URI %s is not retrievable (%s); falling back to id %r",
+                    task_uri, exc, task_id,
+                )
+        if finished is None:
+            finished = self._client.wait_for_task(task_id, poll_interval, timeout)
         state = finished.task_state or ""
         status = finished.task_status or ""
         if state != "Completed" or (status and status != "OK"):

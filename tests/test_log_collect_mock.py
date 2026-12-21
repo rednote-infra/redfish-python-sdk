@@ -35,7 +35,7 @@ from redfish_sdk import (
     RedfishClient,
     RedfishValidationError,
 )
-from redfish_sdk.exceptions import RedfishException
+from redfish_sdk.exceptions import RedfishException, RedfishNotFoundError
 from redfish_sdk.managers.oem_extractors import (
     EnginetechLogCollectStrategy,
     GenericLogCollectStrategy,
@@ -1109,13 +1109,16 @@ class TestRetryOnFailure(VendorRestoreMixin):
 
         def fake_wait(task_id, poll_interval, timeout):
             # First attempt fails, second succeeds.
-            if task_id == "1":
+            # Polling may be handed the Task URI or the bare id; both must
+            # resolve to the same attempt.
+            tail = str(task_id).rstrip("/").rsplit("/", 1)[-1]
+            if tail == "1":
                 return Task.model_construct(
                     id="1", task_state="Exception", task_status="Warning"
                 )
             return Task.model_construct(
-                id=task_id,
-                odata_id=f"/redfish/v1/TaskService/Tasks/{task_id}",
+                id=tail,
+                odata_id=f"/redfish/v1/TaskService/Tasks/{tail}",
                 task_state="Completed",
                 task_status="OK",
             )
@@ -2251,11 +2254,11 @@ class TestXFusionStrategy(VendorRestoreMixin):
 class TestWaitUntilReadyTaskIdResolution(VendorRestoreMixin):
     """
     smoothcompute-style BMCs put a human-friendly name into ``Task.Id`` and
-    the real TaskService key in ``@odata.id``. wait_until_ready must resolve
-    the id from the URL, not blindly use ``task.id``.
+    the real TaskService key in ``@odata.id``. wait_until_ready must poll the
+    Task resource URI from that link, never blindly use ``task.id``.
     """
 
-    def test_prefers_odata_id_tail_over_task_id(self) -> None:
+    def test_prefers_task_uri_over_bare_id(self) -> None:
         strategy = GenericLogCollectStrategy()
 
         # Mimic a smoothcompute trigger response.
@@ -2276,8 +2279,38 @@ class TestWaitUntilReadyTaskIdResolution(VendorRestoreMixin):
         client.wait_for_task = fake_wait  # type: ignore[assignment]
 
         strategy.wait_until_ready(client, task, poll_interval=1, timeout=10)
-        # Must have used the numeric tail, not the name.
-        self.assertEqual(captured["task_id"], "1")
+        # Must poll the Task resource URI directly: no Tasks-collection round
+        # trip and no reliance on the human-friendly Id.
+        self.assertEqual(captured["task_id"], "/redfish/v1/TaskService/Tasks/1")
+        client.close()
+
+    def test_falls_back_to_tail_when_task_uri_not_found(self) -> None:
+        strategy = GenericLogCollectStrategy()
+        task = Task.model_construct(
+            id="CollectBlackBox",
+            odata_id="/redfish/v1/TaskService/Tasks/1",
+        )
+
+        client = _make_client()
+        seen = []
+
+        def fake_wait(task_ref, poll_interval, timeout):
+            seen.append(task_ref)
+            if task_ref.startswith("/"):
+                raise RedfishNotFoundError(task_ref)
+            return Task.model_construct(
+                id=task_ref, task_state="Completed", task_status="OK",
+            )
+
+        client.wait_for_task = fake_wait  # type: ignore[assignment]
+
+        finished = strategy.wait_until_ready(
+            client, task, poll_interval=1, timeout=10
+        )
+        self.assertEqual(
+            seen, ["/redfish/v1/TaskService/Tasks/1", "1"]
+        )
+        self.assertEqual(finished.task_state, "Completed")
         client.close()
 
     def test_falls_back_to_task_id_when_no_odata_id(self) -> None:
