@@ -187,6 +187,48 @@ class ManagersManager:
             )
             self._http.post(target, RedfishResponse)
 
+    def download_log(
+        self,
+        log_id: Optional[str] = None,
+        manager_id: Optional[str] = None,
+        output_path: Optional[str] = None,
+        *,
+        content: Optional[str] = None,
+        export_type: Optional[str] = None,
+    ) -> bytes | str:
+        """
+        Invoke the log-download action (``#LogService.DownloadLog``) on a
+        manager log service and return the log.
+
+        The action target is read from the resource's ``Actions`` block
+        (standard or OEM layout) — never built by string concatenation.
+
+        Args:
+            log_id: Log service ID (e.g. "SOL", "OperateLog"). Optional —
+                auto-selected when there is exactly one log service.
+            manager_id: Manager ID. Uses default "1" when omitted; discovers a collection member only after a 404.
+            output_path: When provided, write the body to this path and return
+                the absolute file path; otherwise return the bytes.
+            content: Optional destination for the BMC to write the log to
+                (remote ``proto://user:pwd@host/dir/file`` or local
+                ``/tmp/file``). Omit to stream the log over HTTPS.
+            export_type: Export type for ``content``; defaults to ``URI``.
+
+        Raises:
+            RedfishValidationError: When the log service does not advertise the
+                action, or when ``export_type`` is given without ``content``.
+        """
+        from ._log_helpers import download_log_via_action
+
+        log = self.log_service(log_id, manager_id)
+        return download_log_via_action(
+            self._client,
+            log,
+            output_path=output_path,
+            content=content,
+            export_type=export_type,
+        )
+
     def log_entries(
         self,
         log_id: Optional[str] = None,

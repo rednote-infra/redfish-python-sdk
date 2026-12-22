@@ -349,6 +349,48 @@ class SystemsManager:
         logger.info("POST ClearLog -> %s", target)
         self._http.post(target, RedfishResponse, raw_body={})
 
+    def download_log(
+        self,
+        log_id: Optional[str] = None,
+        system_id: Optional[str] = None,
+        output_path: Optional[str] = None,
+        *,
+        content: Optional[str] = None,
+        export_type: Optional[str] = None,
+    ) -> bytes | str:
+        """
+        Invoke the log-download action (``#LogService.DownloadLog``) on a
+        system log service and return the log.
+
+        The action target is read from the resource's ``Actions`` block
+        (standard or OEM layout) — never built by string concatenation.
+
+        Args:
+            log_id: Log service ID (e.g. "SOL", "Sel"). Optional —
+                auto-selected when there is exactly one log service.
+            system_id: System ID. Auto-selected if only one system exists.
+            output_path: When provided, write the body to this path and return
+                the absolute file path; otherwise return the bytes.
+            content: Optional destination for the BMC to write the log to
+                (remote ``proto://user:pwd@host/dir/file`` or local
+                ``/tmp/file``). Omit to stream the log over HTTPS.
+            export_type: Export type for ``content``; defaults to ``URI``.
+
+        Raises:
+            RedfishValidationError: When the log service does not advertise the
+                action, or when ``export_type`` is given without ``content``.
+        """
+        from ._log_helpers import download_log_via_action
+
+        log = self.log_service(log_id, system_id)
+        return download_log_via_action(
+            self._client,
+            log,
+            output_path=output_path,
+            content=content,
+            export_type=export_type,
+        )
+
     # ------------------------------------------------------------------
     # Drive helpers
     # ------------------------------------------------------------------
