@@ -18,7 +18,7 @@ from ..exceptions import (
     RedfishValidationError,
 )
 from ..models.common import Link
-from ..models.logs import Log, LogEntry
+from ..models.logs import Log, LogEntry, find_action_target
 from ..models.task import Task
 
 if TYPE_CHECKING:
@@ -181,6 +181,76 @@ def fetch_log_entries(client: RedfishClient, log: Log) -> List[LogEntry]:
 
 DEFAULT_DIAGNOSTIC_DATA_TYPE = "Manager"
 COLLECT_ACTION = "#LogService.CollectDiagnosticData"
+DOWNLOAD_ACTION = "#LogService.DownloadLog"
+DEFAULT_DOWNLOAD_EXPORT_TYPE = "URI"
+
+
+def resolve_log_action_target(log: Log, action_name: str = DOWNLOAD_ACTION) -> Optional[str]:
+    """Return the advertised target of ``action_name`` on a LogService.
+
+    Looks the action up in the resource's own ``Actions`` block (standard and
+    OEM layouts) instead of building ``.../Actions/<name>`` by concatenation,
+    because vendors publish vendor-specific target paths.
+    """
+    return find_action_target(getattr(log, "actions", None), action_name)
+
+
+def build_download_body(
+    content: Optional[str] = None,
+    export_type: Optional[str] = None,
+) -> dict:
+    """Build the POST body of a log-download action.
+
+    An empty body asks the BMC to stream the log over HTTPS. ``content`` names
+    a destination (remote ``proto://user:pwd@host/dir/file`` or local
+    ``/tmp/file``); ``Type`` then defaults to ``URI`` and cannot be sent on its
+    own — a body carrying only ``Type`` is rejected locally instead of being
+    silently ignored by the BMC.
+    """
+    if content is None:
+        if export_type is not None:
+            raise RedfishValidationError(
+                "export_type requires content: the download body needs a Content "
+                "destination; omit both to stream the log over HTTPS"
+            )
+        return {}
+    return {"Content": content, "Type": export_type or DEFAULT_DOWNLOAD_EXPORT_TYPE}
+
+
+def download_log_via_action(
+    client: RedfishClient,
+    log: Log,
+    *,
+    output_path: Optional[str] = None,
+    content: Optional[str] = None,
+    export_type: Optional[str] = None,
+    action_name: str = DOWNLOAD_ACTION,
+) -> bytes | str:
+    """POST a log-download action and return the body (or the written path).
+
+    Raises:
+        RedfishValidationError: When the log service does not advertise the
+            action, or when ``export_type`` is given without ``content``.
+        RedfishException: On non-2xx HTTP responses from the action.
+    """
+    body = build_download_body(content, export_type)
+    target = resolve_log_action_target(log, action_name)
+    if not target:
+        # Collection members may omit the Actions block that the single
+        # LogService resource carries (see SystemsManager.log_service), so
+        # re-read the resource itself before declaring the action missing.
+        odata_id = getattr(log, "odata_id", None)
+        if odata_id:
+            target = resolve_log_action_target(
+                client._http_client.get(odata_id, Log), action_name
+            )
+    if not target:
+        raise RedfishValidationError(
+            f"Log service {getattr(log, 'id', None)!r} does not expose the "
+            f"{action_name} action"
+        )
+    logger.info("POST %s -> %s body=%s", action_name, target, body)
+    return client._http_client.download_via_post(target, output_path, raw_body=body)
 
 
 def _serialise_messages(messages) -> list:
