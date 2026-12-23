@@ -69,7 +69,8 @@ with RedfishClient(
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome! See the [contribution guide](CONTRIBUTING.md) for development setup, validation, and the pull request workflow.
+Issue and pull request titles and bodies must be written in English.
 
 ## License
 
