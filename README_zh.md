@@ -70,7 +70,6 @@ with RedfishClient(
 ## 贡献
 
 欢迎贡献！请阅读[贡献指南](CONTRIBUTING_zh.md)，了解开发环境、验证要求和 PR 流程。
-Issue 和 PR 的标题、正文必须使用英文。
 
 ## 许可证
 
