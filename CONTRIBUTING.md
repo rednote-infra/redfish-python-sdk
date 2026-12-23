@@ -1,5 +1,7 @@
 # Contributing
 
+[English](CONTRIBUTING.md) | [中文](CONTRIBUTING_zh.md)
+
 Contributions to redfish-python-sdk are welcome, including bug fixes, tests,
 documentation, standard Redfish APIs, and vendor support.
 
