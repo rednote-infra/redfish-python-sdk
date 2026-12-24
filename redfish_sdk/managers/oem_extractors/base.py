@@ -140,10 +140,7 @@ def _oem_link_uri(value: Any) -> Optional[str]:
     if isinstance(value, str):
         uri = value.strip()
         return uri or None
-    if isinstance(value, dict):
-        uri = value.get("@odata.id")
-    else:
-        uri = getattr(value, "odata_id", None)
+    uri = value.get("@odata.id") if isinstance(value, dict) else getattr(value, "odata_id", None)
     if isinstance(uri, str):
         uri = uri.strip()
         return uri or None
