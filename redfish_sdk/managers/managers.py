@@ -587,10 +587,12 @@ class ManagersManager:
 
     def ntp_service(self, manager_id: Optional[str] = None) -> NtpService:
         """
-        Get NTP service configuration from OEM links.
+        Get NTP service configuration for a manager.
 
-        Prefer the DMTF-standard ``ManagerNetworkProtocol.NTP`` section. This
-        helper is only an optional, dynamically discovered OEM fallback.
+        Discovery order:
+        1. OEM-advertised ``NtpService`` link on the Manager resource.
+        2. The standalone ``Managers/{managerId}/NtpService`` resource when the
+           OEM link is absent or not found.
 
         Args:
             manager_id: Manager ID. Uses default "1" when omitted; discovers a collection member only after a 404.
@@ -601,9 +603,20 @@ class ManagersManager:
         Raises:
             RedfishNotFoundError: If the manager does not expose NtpService
         """
-        return self._get_oem_service(
-            manager_id, "ntp_service", None, NtpService, "NtpService"
-        )
+        try:
+            return self._get_oem_service(
+                manager_id, "ntp_service", None, NtpService, "NtpService"
+            )
+        except RedfishNotFoundError:
+            manager = self.get(manager_id)
+            if manager.odata_id:
+                try:
+                    return self._http.get(
+                        f"{manager.odata_id.rstrip('/')}/NtpService", NtpService
+                    )
+                except RedfishNotFoundError:
+                    pass
+            raise
 
     def syslog_service(self, manager_id: Optional[str] = None) -> SyslogService:
         """
