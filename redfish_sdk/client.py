@@ -1308,6 +1308,36 @@ class RedfishClient:
         """
         return self._systems.clear_system_log(log_id, system_id)
 
+    def download_system_log(
+        self,
+        log_id: Optional[str] = None,
+        system_id: Optional[str] = None,
+        output_path: Optional[str] = None,
+        *,
+        content: Optional[str] = None,
+        export_type: Optional[str] = None,
+    ) -> bytes | str:
+        """
+        Download a system log through the log service's download action
+        (``#LogService.DownloadLog``, standard or OEM layout).
+
+        Args:
+            log_id: Log service ID (e.g. "SOL", "Sel"). Optional —
+                auto-selected when there is exactly one log service.
+            system_id: System ID. Auto-selected if only one system exists.
+            output_path: When provided, write the body to this path and return
+                the absolute file path; otherwise return the bytes.
+            content: Optional destination for the BMC to write the log to;
+                omit to stream the log over HTTPS.
+            export_type: Export type for ``content``; defaults to ``URI``.
+
+        Returns:
+            The log bytes, or the absolute written path.
+        """
+        return self._systems.download_log(
+            log_id, system_id, output_path, content=content, export_type=export_type
+        )
+
     # ------------------------------------------------------------------
     # BootOptions collection
     # ------------------------------------------------------------------
@@ -1701,6 +1731,36 @@ class RedfishClient:
     ) -> None:
         """Clear a Manager log only when it advertises LogService.ClearLog."""
         self._managers.clear_log(log_id, manager_id)
+
+    def download_manager_log(
+        self,
+        log_id: Optional[str] = None,
+        manager_id: Optional[str] = None,
+        output_path: Optional[str] = None,
+        *,
+        content: Optional[str] = None,
+        export_type: Optional[str] = None,
+    ) -> bytes | str:
+        """
+        Download a manager log through the log service's download action
+        (``#LogService.DownloadLog``, standard or OEM layout).
+
+        Args:
+            log_id: Log service ID. Optional — auto-selected when there is
+                exactly one log service.
+            manager_id: Manager ID. Uses default "1" when omitted; discovers a collection member only after a 404.
+            output_path: When provided, write the body to this path and return
+                the absolute file path; otherwise return the bytes.
+            content: Optional destination for the BMC to write the log to;
+                omit to stream the log over HTTPS.
+            export_type: Export type for ``content``; defaults to ``URI``.
+
+        Returns:
+            The log bytes, or the absolute written path.
+        """
+        return self._managers.download_log(
+            log_id, manager_id, output_path, content=content, export_type=export_type
+        )
 
     def get_manager_log_entries(
         self,
