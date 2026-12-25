@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, List, Optional
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .common import Entity, Link
 
@@ -201,6 +201,21 @@ class Bmc(BaseModel):
     # Lenovo
     system_board_serial_number: Optional[str] = Field(None, alias="SystemBoardSerialNumber")
     fru_part_number: Optional[str] = Field(None, alias="FruPartNumber")
+
+    @field_validator(
+        "snmp_service", "syslog_service", "rfb_service",
+        "kvm", "kvm_service",
+        mode="before",
+    )
+    @classmethod
+    def _normalize_oem_service_link(cls, value: Any) -> Any:
+        """Normalize plain-string OEM service links to Link-compatible dicts."""
+        if isinstance(value, str):
+            uri = value.strip()
+            return {"@odata.id": uri} if uri else None
+        if isinstance(value, (dict, Link)):
+            return value
+        return None
 
 
 class Oem(BaseModel):

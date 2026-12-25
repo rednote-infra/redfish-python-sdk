@@ -30,6 +30,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from ...models.common import Link
 from .. import _log_helpers
 from .._log_helpers import COLLECT_ACTION as COLLECT_ACTION
 from .._log_helpers import DEFAULT_DIAGNOSTIC_DATA_TYPE as DEFAULT_DIAGNOSTIC_DATA_TYPE
@@ -135,6 +136,21 @@ def manager_oem_resource_uri(manager: Manager, vendor_key: str, resource_name: s
     return f"{manager.odata_id.rstrip('/')}/Oem/{vendor_key}/{resource_name}"
 
 
+def _oem_link_uri(value: Any) -> Optional[str]:
+    """Return a non-empty URI from a Link object, link dict, or scalar string."""
+    if isinstance(value, str):
+        return value.strip() or None
+
+    if isinstance(value, dict):
+        value = value.get("@odata.id")
+    elif isinstance(value, Link):
+        value = value.odata_id
+
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
 def read_oem_service_link(
     manager: Manager, attr: str, fallback_attr: Optional[str], resource_label: str,
 ) -> Optional[str]:
@@ -146,9 +162,9 @@ def read_oem_service_link(
         attributes.append(fallback_attr)
     if manager.oem and manager.oem.bmc:
         for name in attributes:
-            link = getattr(manager.oem.bmc, name, None)
-            if link is not None and link.odata_id:
-                return link.odata_id
+            uri = _oem_link_uri(getattr(manager.oem.bmc, name, None))
+            if uri:
+                return uri
 
     # Vendor blocks may contain properties not retained in the merged view.
     raw_oem = (getattr(manager, "model_extra", None) or {}).get("Oem") or {}
@@ -166,9 +182,9 @@ def read_oem_service_link(
             blocks.append(block)
     for block in blocks:
         for name in names:
-            link = block.get(name)
-            if isinstance(link, dict) and link.get("@odata.id"):
-                return link["@odata.id"]
+            uri = _oem_link_uri(block.get(name))
+            if uri:
+                return uri
     return None
 
 
