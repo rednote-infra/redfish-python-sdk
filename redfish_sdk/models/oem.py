@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, List, Optional
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .common import Entity, Link
 
@@ -33,26 +33,6 @@ class OemLink(BaseModel):
     @classmethod
     def _accept_any_shape(cls, data: Any) -> dict:
         return data if isinstance(data, dict) else {}
-
-
-class OemServiceLink(Link):
-    """OEM service link that also accepts a plain-string URI.
-
-    Standard link objects use ``{"@odata.id": "/path"}``, but some firmware
-    publishes named OEM service links as scalar strings, e.g.
-    ``"Oem.Public.SnmpService": "/redfish/v1/Managers/1/SnmpService"``.
-    Normalize both shapes while still rejecting unrelated scalar values.
-    """
-
-    @model_validator(mode="before")
-    @classmethod
-    def _accept_scalar_uri(cls, data: Any) -> Any:
-        if isinstance(data, str):
-            uri = data.strip()
-            return {"@odata.id": uri} if uri else {}
-        if isinstance(data, dict):
-            return data
-        return {}
 
 
 class MainBoard(Entity):
@@ -185,25 +165,25 @@ class Bmc(BaseModel):
 
     # FRU link (xFusion, Lenovo etc.)
     fru: Optional[Link] = Field(None, alias="Fru")
-    kvm: Optional[OemServiceLink] = Field(None, alias="KVM")
-    kvm_service: Optional[OemServiceLink] = Field(None, alias="KvmService")
+    kvm: Optional[Link] = Field(None, alias="KVM")
+    kvm_service: Optional[Link] = Field(None, alias="KvmService")
 
     # OEM service links (batch SDK-GAP elimination)
-    ntp_service: Optional[OemServiceLink] = Field(None, alias="NtpService")
-    syslog_service: Optional[OemServiceLink] = Field(None, alias="SyslogService")
-    snmp_service: Optional[OemServiceLink] = Field(None, alias="SnmpService")
-    lldp_service: Optional[OemServiceLink] = Field(None, alias="LldpService")
-    dns_service: Optional[OemServiceLink] = Field(None, alias="DnsService")
+    ntp_service: Optional[Link] = Field(None, alias="NtpService")
+    syslog_service: Optional[Link] = Field(None, alias="SyslogService")
+    snmp_service: Optional[Link] = Field(None, alias="SnmpService")
+    lldp_service: Optional[Link] = Field(None, alias="LldpService")
+    dns_service: Optional[Link] = Field(None, alias="DnsService")
     # VNC/RFB: DMTF names it "RfbService", xFusion publishes "VncService".
     # Keep both so either naming resolves.
-    vnc_service: Optional[OemServiceLink] = Field(None, alias="VncService")
-    rfb_service: Optional[OemServiceLink] = Field(None, alias="RfbService")
-    security_service: Optional[OemServiceLink] = Field(None, alias="SecurityService")
-    firewall_rules: Optional[OemServiceLink] = Field(None, alias="FirewallRules")
-    firewall: Optional[OemServiceLink] = Field(None, alias="Firewall")
-    virtual_media_oem: Optional[OemServiceLink] = Field(None, alias="VirtualMedia")
-    sol_source_control_info: Optional[OemServiceLink] = Field(None, alias="SOLSourceControlInfo")
-    smtp_service: Optional[OemServiceLink] = Field(None, alias="SmtpService")
+    vnc_service: Optional[Link] = Field(None, alias="VncService")
+    rfb_service: Optional[Link] = Field(None, alias="RfbService")
+    security_service: Optional[Link] = Field(None, alias="SecurityService")
+    firewall_rules: Optional[Link] = Field(None, alias="FirewallRules")
+    firewall: Optional[Link] = Field(None, alias="Firewall")
+    virtual_media_oem: Optional[Link] = Field(None, alias="VirtualMedia")
+    sol_source_control_info: Optional[Link] = Field(None, alias="SOLSourceControlInfo")
+    smtp_service: Optional[Link] = Field(None, alias="SmtpService")
 
     # Processor OEM
     current_speed_mhz: Optional[int] = Field(None, alias="CurrentSpeedMHz")
@@ -221,6 +201,21 @@ class Bmc(BaseModel):
     # Lenovo
     system_board_serial_number: Optional[str] = Field(None, alias="SystemBoardSerialNumber")
     fru_part_number: Optional[str] = Field(None, alias="FruPartNumber")
+
+    @field_validator(
+        "snmp_service", "syslog_service", "rfb_service",
+        "kvm", "kvm_service",
+        mode="before",
+    )
+    @classmethod
+    def _normalize_oem_service_link(cls, value: Any) -> Any:
+        """Normalize plain-string OEM service links to Link-compatible dicts."""
+        if isinstance(value, str):
+            uri = value.strip()
+            return {"@odata.id": uri} if uri else None
+        if isinstance(value, (dict, Link)):
+            return value
+        return None
 
 
 class Oem(BaseModel):
