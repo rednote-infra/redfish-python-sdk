@@ -219,9 +219,11 @@ class ChassisManager:
                     chassis.power_subsystem.odata_id, PowerSubsystem
                 )
                 if subsystem.power_supplies and subsystem.power_supplies.odata_id:
-                    return self._client._get_collection(
+                    supplies = self._client._get_collection(
                         subsystem.power_supplies.odata_id, PowerSupply
                     )
+                    if supplies:
+                        return supplies
             except RedfishNotFoundError:
                 logger.debug(
                     "Modern PowerSubsystem is unavailable; trying legacy Power"

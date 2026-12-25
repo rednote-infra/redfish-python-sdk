@@ -171,6 +171,29 @@ def test_mixed_chassis_prefers_modern_power_resources(power_client):
     assert "/legacy/power" not in requested
 
 
+def test_empty_modern_collection_falls_back_to_legacy_if_available(
+    power_client, monkeypatch
+):
+    client, chassis, requested, _ = power_client
+
+    def empty_collection(path, model):
+        requested.append(path)
+        assert path == "/vendor/psu-index"
+        assert model is PowerSupply
+        return []
+
+    monkeypatch.setattr(client, "_get_collection", empty_collection)
+
+    supplies = client.get_power_supplies()
+    assert [supply.member_id for supply in supplies] == ["LegacyPSU1"]
+    assert requested == ["/vendor/power-domain", "/vendor/psu-index", "/legacy/power"]
+
+    chassis.power = None
+    requested.clear()
+    assert client.get_power_supplies() == []
+    assert "/legacy/power" not in requested
+
+
 def test_absent_power_capabilities_are_explicit(power_client):
     client, chassis, _, fixtures = power_client
     absent = Chassis.model_validate(fixtures["AbsentChassis"])
