@@ -30,6 +30,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from ...models.common import Link
 from .. import _log_helpers
 from .._log_helpers import COLLECT_ACTION as COLLECT_ACTION
 from .._log_helpers import DEFAULT_DIAGNOSTIC_DATA_TYPE as DEFAULT_DIAGNOSTIC_DATA_TYPE
@@ -138,12 +139,15 @@ def manager_oem_resource_uri(manager: Manager, vendor_key: str, resource_name: s
 def _oem_link_uri(value: Any) -> Optional[str]:
     """Return a non-empty URI from a Link object, link dict, or scalar string."""
     if isinstance(value, str):
-        uri = value.strip()
-        return uri or None
-    uri = value.get("@odata.id") if isinstance(value, dict) else getattr(value, "odata_id", None)
-    if isinstance(uri, str):
-        uri = uri.strip()
-        return uri or None
+        return value.strip() or None
+
+    if isinstance(value, dict):
+        value = value.get("@odata.id")
+    elif isinstance(value, Link):
+        value = value.odata_id
+
+    if isinstance(value, str) and value.strip():
+        return value.strip()
     return None
 
 
