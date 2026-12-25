@@ -139,7 +139,9 @@ class HTTPSProtocol(ProtocolConfig):
 
 class NTPProtocol(ProtocolConfig):
     """DMTF-standard NTP protocol configuration."""
-    ntp_servers: Optional[List[str]] = Field(None, alias="NTPServers")
+    ntp_servers: Optional[List[Optional[str]]] = Field(
+        None, alias="NTPServers"
+    )
     network_supplied_servers: Optional[List[str]] = Field(
         None, alias="NetworkSuppliedServers"
     )

@@ -248,6 +248,22 @@ class TestNetworkProtocol:
         assert protocol.rfb.protocol_enabled is True
         assert protocol.rfb.port == 5900
 
+    @pytest.mark.parametrize(
+        "servers",
+        [
+            ["ntp.example.com", None, None],
+            [None, None],
+        ],
+    )
+    def test_ntp_servers_with_null_entries(self, servers):
+        """``NTPServers`` arrays may contain ``null`` entries."""
+        protocol = NetworkProtocol.model_validate(
+            {"NTP": {"NTPServers": servers}}
+        )
+
+        assert protocol.ntp is not None
+        assert protocol.ntp.ntp_servers == servers
+
     def test_snmp_community_strings_with_null_entries(self):
         """``CommunityStrings`` arrays may contain ``null`` entries."""
         protocol = NetworkProtocol.model_validate(
