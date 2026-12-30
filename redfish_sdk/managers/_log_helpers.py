@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional, Union
 
+from .._redaction import redact_for_log
 from ..exceptions import (
     RedfishException,
     RedfishNotFoundError,
@@ -214,12 +215,14 @@ def build_download_body(
                 "destination; omit both to stream the log over HTTPS"
             )
         return {}
+    if not isinstance(content, str) or not content.strip():
+        raise RedfishValidationError("content must be a non-empty destination string")
     return {"Content": content, "Type": export_type or DEFAULT_DOWNLOAD_EXPORT_TYPE}
 
 
 def download_log_via_action(
     client: RedfishClient,
-    log: Log,
+    log: Union[Log, str],
     *,
     output_path: Optional[str] = None,
     content: Optional[str] = None,
@@ -228,28 +231,75 @@ def download_log_via_action(
 ) -> bytes | str:
     """POST a log-download action and return the body (or the written path).
 
+    Args:
+        client: Active :class:`RedfishClient`.
+        log: A :class:`Log` resource or its ``@odata.id`` URI.
+        output_path: Optional local file or directory path to save the payload.
+        content: Optional destination URI/path for BMC-side export; omit for
+            direct HTTPS streaming.
+        export_type: Optional ``Type`` field paired with ``content`` (defaults
+            to ``URI``).
+        action_name: Action key to resolve (defaults to ``#LogService.DownloadLog``).
+
     Raises:
-        RedfishValidationError: When the log service does not advertise the
-            action, or when ``export_type`` is given without ``content``.
+        RedfishValidationError: When ``log`` is invalid, the log service does
+            not advertise the action, or ``export_type`` is given without
+            ``content``.
         RedfishException: On non-2xx HTTP responses from the action.
     """
     body = build_download_body(content, export_type)
-    target = resolve_log_action_target(log, action_name)
-    if not target:
+    if isinstance(log, str):
+        log_uri = log.strip()
+        if not log_uri:
+            raise RedfishValidationError(
+                "log must be a Log resource or a non-empty LogService @odata.id URI"
+            )
+        if not log_uri.startswith("/") and not log_uri.lower().startswith(
+            ("http://", "https://")
+        ):
+            # A bare ``Id`` (``"SOL"``) cannot be resolved without knowing the
+            # parent System/Manager, and building the URL by concatenation is
+            # exactly what this helper avoids. Fail fast with guidance instead
+            # of issuing a request against a bogus relative path.
+            raise RedfishValidationError(
+                f"log must be a Log resource or a LogService @odata.id URI "
+                f"(got {log_uri!r}); pass the resource returned by "
+                f"get_system_log_service()/get_manager_log_service() or its "
+                f"full @odata.id"
+            )
+        log_resource = client._http_client.get(log_uri, Log)
+        refetched = True
+    elif isinstance(log, Log):
+        log_resource = log
+        refetched = False
+    else:
+        raise RedfishValidationError(
+            f"Expected a Log resource or @odata.id URI, got {type(log).__name__}"
+        )
+
+    target = resolve_log_action_target(log_resource, action_name)
+    if not target and not refetched:
         # Collection members may omit the Actions block that the single
         # LogService resource carries (see SystemsManager.log_service), so
         # re-read the resource itself before declaring the action missing.
-        odata_id = getattr(log, "odata_id", None)
+        odata_id = getattr(log_resource, "odata_id", None)
         if odata_id:
-            target = resolve_log_action_target(
-                client._http_client.get(odata_id, Log), action_name
-            )
+            log_resource = client._http_client.get(odata_id, Log)
+            target = resolve_log_action_target(log_resource, action_name)
     if not target:
+        log_label = getattr(log_resource, "id", None) or getattr(
+            log_resource, "odata_id", None
+        )
         raise RedfishValidationError(
-            f"Log service {getattr(log, 'id', None)!r} does not expose the "
+            f"Log service {log_label!r} does not expose the "
             f"{action_name} action"
         )
-    logger.info("POST %s -> %s body=%s", action_name, target, body)
+    logger.info(
+        "POST %s -> %s body=%s",
+        action_name,
+        redact_for_log(target),
+        redact_for_log(body),
+    )
     return client._http_client.download_via_post(target, output_path, raw_body=body)
 
 
