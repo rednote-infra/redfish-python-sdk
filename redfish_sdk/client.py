@@ -1702,6 +1702,50 @@ class RedfishClient:
         """Clear a Manager log only when it advertises LogService.ClearLog."""
         self._managers.clear_log(log_id, manager_id)
 
+    def download_log(
+        self,
+        log: Union[Log, str],
+        output_path: Optional[str] = None,
+        *,
+        content: Optional[str] = None,
+        export_type: Optional[str] = None,
+    ) -> bytes | str:
+        """
+        Download a log through a LogService's download action
+        (``#LogService.DownloadLog``, standard or OEM layout).
+
+        Works uniformly for System, Manager, or any other LogService resource.
+        Pass a :class:`Log` instance (for example from
+        :meth:`get_system_log_service` or :meth:`get_manager_log_service`) or
+        its ``@odata.id`` URI.
+
+        Args:
+            log: A :class:`Log` resource or its ``@odata.id`` URI.
+            output_path: When provided, write the body to this path and return
+                the absolute file path; otherwise return the bytes.
+            content: Optional destination for the BMC to write the log to
+                (remote ``proto://user:pwd@host/dir/file`` or local
+                ``/tmp/file``); omit to stream the log over HTTPS.
+            export_type: Export type for ``content``; defaults to ``URI``.
+
+        Returns:
+            The log bytes, or the absolute written path.
+
+        Raises:
+            RedfishValidationError: When ``log`` is invalid, the log service
+                does not advertise ``#LogService.DownloadLog``, or
+                ``export_type`` is given without ``content``.
+        """
+        from .managers._log_helpers import download_log_via_action
+
+        return download_log_via_action(
+            self,
+            log,
+            output_path=output_path,
+            content=content,
+            export_type=export_type,
+        )
+
     def get_manager_log_entries(
         self,
         log_id: Optional[str] = None,
