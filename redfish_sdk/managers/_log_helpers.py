@@ -10,15 +10,16 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional, Union
 
+from .._redaction import redact_for_log
 from ..exceptions import (
     RedfishException,
     RedfishNotFoundError,
     RedfishValidationError,
 )
 from ..models.common import Link
-from ..models.logs import Log, LogEntry
+from ..models.logs import Log, LogEntry, find_action_target
 from ..models.task import Task
 
 if TYPE_CHECKING:
@@ -181,6 +182,125 @@ def fetch_log_entries(client: RedfishClient, log: Log) -> List[LogEntry]:
 
 DEFAULT_DIAGNOSTIC_DATA_TYPE = "Manager"
 COLLECT_ACTION = "#LogService.CollectDiagnosticData"
+DOWNLOAD_ACTION = "#LogService.DownloadLog"
+DEFAULT_DOWNLOAD_EXPORT_TYPE = "URI"
+
+
+def resolve_log_action_target(log: Log, action_name: str = DOWNLOAD_ACTION) -> Optional[str]:
+    """Return the advertised target of ``action_name`` on a LogService.
+
+    Looks the action up in the resource's own ``Actions`` block (standard and
+    OEM layouts) instead of building ``.../Actions/<name>`` by concatenation,
+    because vendors publish vendor-specific target paths.
+    """
+    return find_action_target(getattr(log, "actions", None), action_name)
+
+
+def build_download_body(
+    content: Optional[str] = None,
+    export_type: Optional[str] = None,
+) -> dict:
+    """Build the POST body of a log-download action.
+
+    An empty body asks the BMC to stream the log over HTTPS. ``content`` names
+    a destination (remote ``proto://user:pwd@host/dir/file`` or local
+    ``/tmp/file``); ``Type`` then defaults to ``URI`` and cannot be sent on its
+    own — a body carrying only ``Type`` is rejected locally instead of being
+    silently ignored by the BMC.
+    """
+    if content is None:
+        if export_type is not None:
+            raise RedfishValidationError(
+                "export_type requires content: the download body needs a Content "
+                "destination; omit both to stream the log over HTTPS"
+            )
+        return {}
+    if not isinstance(content, str) or not content.strip():
+        raise RedfishValidationError("content must be a non-empty destination string")
+    return {"Content": content, "Type": export_type or DEFAULT_DOWNLOAD_EXPORT_TYPE}
+
+
+def download_log_via_action(
+    client: RedfishClient,
+    log: Union[Log, str],
+    *,
+    output_path: Optional[str] = None,
+    content: Optional[str] = None,
+    export_type: Optional[str] = None,
+    action_name: str = DOWNLOAD_ACTION,
+) -> bytes | str:
+    """POST a log-download action and return the body (or the written path).
+
+    Args:
+        client: Active :class:`RedfishClient`.
+        log: A :class:`Log` resource or its ``@odata.id`` URI.
+        output_path: Optional local file or directory path to save the payload.
+        content: Optional destination URI/path for BMC-side export; omit for
+            direct HTTPS streaming.
+        export_type: Optional ``Type`` field paired with ``content`` (defaults
+            to ``URI``).
+        action_name: Action key to resolve (defaults to ``#LogService.DownloadLog``).
+
+    Raises:
+        RedfishValidationError: When ``log`` is invalid, the log service does
+            not advertise the action, or ``export_type`` is given without
+            ``content``.
+        RedfishException: On non-2xx HTTP responses from the action.
+    """
+    body = build_download_body(content, export_type)
+    if isinstance(log, str):
+        log_uri = log.strip()
+        if not log_uri:
+            raise RedfishValidationError(
+                "log must be a Log resource or a non-empty LogService @odata.id URI"
+            )
+        if not log_uri.startswith("/") and not log_uri.lower().startswith(
+            ("http://", "https://")
+        ):
+            # A bare ``Id`` (``"SOL"``) cannot be resolved without knowing the
+            # parent System/Manager, and building the URL by concatenation is
+            # exactly what this helper avoids. Fail fast with guidance instead
+            # of issuing a request against a bogus relative path.
+            raise RedfishValidationError(
+                f"log must be a Log resource or a LogService @odata.id URI "
+                f"(got {log_uri!r}); pass the resource returned by "
+                f"get_system_log_service()/get_manager_log_service() or its "
+                f"full @odata.id"
+            )
+        log_resource = client._http_client.get(log_uri, Log)
+        refetched = True
+    elif isinstance(log, Log):
+        log_resource = log
+        refetched = False
+    else:
+        raise RedfishValidationError(
+            f"Expected a Log resource or @odata.id URI, got {type(log).__name__}"
+        )
+
+    target = resolve_log_action_target(log_resource, action_name)
+    if not target and not refetched:
+        # Collection members may omit the Actions block that the single
+        # LogService resource carries (see SystemsManager.log_service), so
+        # re-read the resource itself before declaring the action missing.
+        odata_id = getattr(log_resource, "odata_id", None)
+        if odata_id:
+            log_resource = client._http_client.get(odata_id, Log)
+            target = resolve_log_action_target(log_resource, action_name)
+    if not target:
+        log_label = getattr(log_resource, "id", None) or getattr(
+            log_resource, "odata_id", None
+        )
+        raise RedfishValidationError(
+            f"Log service {log_label!r} does not expose the "
+            f"{action_name} action"
+        )
+    logger.info(
+        "POST %s -> %s body=%s",
+        action_name,
+        redact_for_log(target),
+        redact_for_log(body),
+    )
+    return client._http_client.download_via_post(target, output_path, raw_body=body)
 
 
 def _serialise_messages(messages) -> list:
