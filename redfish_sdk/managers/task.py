@@ -18,6 +18,7 @@ from ..exceptions import (
     RedfishNotFoundError,
     RedfishTimeoutError,
     RedfishValidationError,
+    RedfishException,
 )
 from ..models.common import RedfishResponse
 from ..models.task import AsyncOperationResult, Task, TaskRecoveryPolicy
@@ -62,33 +63,27 @@ class TaskServiceManager:
         """
         if task_id.startswith("/"):
             return self._http.get(task_id, Task)
-        try:
-            tasks = self.tasks()
-        except RedfishValidationError as exc:
-            # A single malformed member must not prevent polling a task that
-            # was already identified by the triggering response.
-            logger.debug(
-                "Task collection enumeration failed (%s); trying direct URI",
-                exc,
-            )
-            tasks = None
-        if tasks is not None:
-            try:
-                return select_member(tasks, task_id)
-            except RedfishNotFoundError:
-                pass
-        # Compatibility fallback for BMCs whose running tasks are
-        # retrievable but omitted from (or rejected by) the Tasks collection.
+        # Canonical DMTF location first: ``/TaskService/Tasks/{Id}``. Querying
+        # the resource directly keeps polling cheap (one request instead of a
+        # collection walk) and avoids stressing BMCs that mint a web session
+        # per request while an asynchronous operation is still bootstrapping.
         task_service = self._client._get_task_service()
-        if not task_service.tasks or not task_service.tasks.odata_id:
-            raise RedfishNotFoundError(f"No task resource with Id {task_id!r}")
-        path = f"{task_service.tasks.odata_id}/{task_id}"
-        logger.debug(
-            "Task %s is not advertised in the collection; trying %s",
-            task_id,
-            path,
-        )
-        return self._http.get(path, Task)
+        if task_service.tasks and task_service.tasks.odata_id:
+            path = f"{task_service.tasks.odata_id}/{task_id}"
+            try:
+                return self._http.get(path, Task)
+            except RedfishNotFoundError:
+                logger.debug(
+                    "Task %s not found at %s; falling back to the collection",
+                    task_id,
+                    path,
+                )
+        try:
+            return select_member(self.tasks(), task_id)
+        except RedfishNotFoundError:
+            # Compatibility fallback for BMCs whose running tasks are
+            # retrievable but temporarily omitted from the Tasks collection.
+            raise
 
     def wait_for_task(
         self,
@@ -118,6 +113,7 @@ class TaskServiceManager:
         deadline = time.monotonic() + timeout
         connection_attempts = 0
         auth_attempts = 0
+        server_error_attempts = 0
         while time.monotonic() < deadline:
             try:
                 task = self.get(task_id)
@@ -151,6 +147,27 @@ class TaskServiceManager:
                     ) from exc
                 auth_attempts += 1
                 self._http.reset_basic_auth()
+                continue
+            except RedfishException as exc:
+                # Some BMCs expose a short async window right after a task is
+                # triggered during which polling the task resource answers
+                # HTTP 5xx (observed: "No running task!", code 17017) or the
+                # task is momentarily absent from the Tasks collection (404)
+                # while the underlying resource exists. Treat server errors
+                # and not-found as transient hiccups within the bounded
+                # recovery policy; the poll deadline bounds the retry loop.
+                if getattr(exc, "status_code", 0) < 500 and getattr(exc, "status_code", 0) != 404:
+                    raise
+                if server_error_attempts >= policy.max_connection_attempts * 2:
+                    raise RedfishAsyncOperationError(
+                        exc.status_code,
+                        f"BMC reported persistent server errors while "
+                        f"monitoring task {task_id}",
+                        task_uri=task_id if task_id.startswith("/") else "",
+                        recovery_attempts=server_error_attempts,
+                    ) from exc
+                server_error_attempts += 1
+                self._sleep(policy.recovery_interval, deadline, task_id)
                 continue
 
             connection_attempts = 0
