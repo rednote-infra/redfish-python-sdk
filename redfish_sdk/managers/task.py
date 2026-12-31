@@ -15,6 +15,7 @@ from ..exceptions import (
     RedfishAsyncOperationError,
     RedfishAuthError,
     RedfishConnectionError,
+    RedfishException,
     RedfishNotFoundError,
     RedfishTimeoutError,
     RedfishValidationError,
@@ -118,6 +119,7 @@ class TaskServiceManager:
         deadline = time.monotonic() + timeout
         connection_attempts = 0
         auth_attempts = 0
+        server_error_attempts = 0
         while time.monotonic() < deadline:
             try:
                 task = self.get(task_id)
@@ -151,6 +153,27 @@ class TaskServiceManager:
                     ) from exc
                 auth_attempts += 1
                 self._http.reset_basic_auth()
+                continue
+            except RedfishException as exc:
+                # Some BMCs expose a short async window right after a task is
+                # triggered during which polling the task resource answers
+                # HTTP 5xx (observed: "No running task!", code 17017) or the
+                # task is momentarily absent from the Tasks collection (404)
+                # while the underlying resource exists. Treat server errors
+                # and not-found as transient hiccups within the bounded
+                # recovery policy; the poll deadline bounds the retry loop.
+                if getattr(exc, "status_code", 0) < 500 and getattr(exc, "status_code", 0) != 404:
+                    raise
+                if server_error_attempts >= policy.max_connection_attempts * 2:
+                    raise RedfishAsyncOperationError(
+                        exc.status_code,
+                        f"BMC reported persistent server errors while "
+                        f"monitoring task {task_id}",
+                        task_uri=task_id if task_id.startswith("/") else "",
+                        recovery_attempts=server_error_attempts,
+                    ) from exc
+                server_error_attempts += 1
+                self._sleep(policy.recovery_interval, deadline, task_id)
                 continue
 
             connection_attempts = 0
