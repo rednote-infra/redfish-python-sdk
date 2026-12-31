@@ -138,4 +138,28 @@ class AccountServiceManager:
         current = select_member(
             self.accounts(), username, aliases=("user_name",)
         )
+        self._logout_user_sessions(username)
         return self._http.delete(current.odata_id)
+
+    def _logout_user_sessions(self, username: str) -> None:
+        """Close active sessions owned by ``username`` (best-effort).
+
+        Some BMCs refuse to delete a user that still owns live sessions
+        ("Error in deleting online user"), so log those sessions out first.
+        Any failure here (stale session ids returning 404, insufficient
+        privilege, collection fetch errors) is ignored on purpose.
+        """
+        try:
+            sessions = self._client.get_sessions()
+        except Exception as e:
+            logger.debug("Session logout skipped for %s: %s", username, e)
+            return
+        for session in sessions:
+            if (session.user_name or "") != username:
+                continue
+            try:
+                self._client.delete_session(session.id)
+            except Exception as e:
+                logger.debug(
+                    "Session %s logout skipped: %s", session.id, e
+                )
