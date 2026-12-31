@@ -15,10 +15,10 @@ from ..exceptions import (
     RedfishAsyncOperationError,
     RedfishAuthError,
     RedfishConnectionError,
+    RedfishException,
     RedfishNotFoundError,
     RedfishTimeoutError,
     RedfishValidationError,
-    RedfishException,
 )
 from ..models.common import RedfishResponse
 from ..models.task import AsyncOperationResult, Task, TaskRecoveryPolicy
@@ -63,27 +63,33 @@ class TaskServiceManager:
         """
         if task_id.startswith("/"):
             return self._http.get(task_id, Task)
-        # Canonical DMTF location first: ``/TaskService/Tasks/{Id}``. Querying
-        # the resource directly keeps polling cheap (one request instead of a
-        # collection walk) and avoids stressing BMCs that mint a web session
-        # per request while an asynchronous operation is still bootstrapping.
-        task_service = self._client._get_task_service()
-        if task_service.tasks and task_service.tasks.odata_id:
-            path = f"{task_service.tasks.odata_id}/{task_id}"
-            try:
-                return self._http.get(path, Task)
-            except RedfishNotFoundError:
-                logger.debug(
-                    "Task %s not found at %s; falling back to the collection",
-                    task_id,
-                    path,
-                )
         try:
-            return select_member(self.tasks(), task_id)
-        except RedfishNotFoundError:
-            # Compatibility fallback for BMCs whose running tasks are
-            # retrievable but temporarily omitted from the Tasks collection.
-            raise
+            tasks = self.tasks()
+        except RedfishValidationError as exc:
+            # A single malformed member must not prevent polling a task that
+            # was already identified by the triggering response.
+            logger.debug(
+                "Task collection enumeration failed (%s); trying direct URI",
+                exc,
+            )
+            tasks = None
+        if tasks is not None:
+            try:
+                return select_member(tasks, task_id)
+            except RedfishNotFoundError:
+                pass
+        # Compatibility fallback for BMCs whose running tasks are
+        # retrievable but omitted from (or rejected by) the Tasks collection.
+        task_service = self._client._get_task_service()
+        if not task_service.tasks or not task_service.tasks.odata_id:
+            raise RedfishNotFoundError(f"No task resource with Id {task_id!r}")
+        path = f"{task_service.tasks.odata_id}/{task_id}"
+        logger.debug(
+            "Task %s is not advertised in the collection; trying %s",
+            task_id,
+            path,
+        )
+        return self._http.get(path, Task)
 
     def wait_for_task(
         self,
