@@ -536,12 +536,76 @@ class ManagersManager:
             elif bmc.kvm and bmc.kvm.odata_id:
                 kvm_link = bmc.kvm.odata_id
 
+        # Inspur/浪潮: KVM entry is exposed as the OEM IKVM resource
+        # (/Managers/{id}/IKVM) with a per-request SignURL token instead of
+        # a KvmService.KvmUrl property. Prefer IKVM when vendor matches;
+        # fall back to the standard KvmService path if IKVM is unavailable.
+        if self._detect_vendor() == "inspur":
+            ikvm = self._ikvm_as_kvm_service(manager)
+            if ikvm is not None:
+                if kvm_link:
+                    self._fill_kvm_sessions(ikvm, kvm_link)
+                return ikvm
+            if not kvm_link:
+                raise RedfishNotFoundError(
+                    f"{manager.odata_id}/IKVM"
+                )
+
         if not kvm_link:
             raise RedfishNotFoundError(
                 f"{manager.odata_id}/KvmService"
             )
 
         return self._http.get(kvm_link, KvmService)
+
+    def _detect_vendor(self) -> str:
+        """Detect server vendor via VendorDetector, 'generic' on any failure."""
+        try:
+            from .oem_extractors import VendorDetector
+            return VendorDetector.detect(self._client)
+        except Exception:
+            logger.debug("Vendor detection failed, treating as generic")
+            return "generic"
+
+    def _ikvm_as_kvm_service(self, manager: Manager) -> Optional[KvmService]:
+        """Fetch the OEM IKVM resource and adapt it to a KvmService model.
+
+        Returns None when the resource is missing (404) or carries no
+        usable SignURL; callers fall back to the standard path.
+        """
+        base = (manager.odata_id or f"/redfish/v1/Managers/{manager.id or '1'}").rstrip("/")
+        ikvm_uri = f"{base}/IKVM"
+        try:
+            raw = self._client.get_raw(ikvm_uri)
+        except RedfishException as e:
+            logger.debug("IKVM resource not available at %s: %s", ikvm_uri, e)
+            return None
+        sign_url = raw.get("SignURL") or ""
+        if not sign_url:
+            logger.debug("IKVM resource at %s has no SignURL", ikvm_uri)
+            return None
+        return KvmService.model_validate(
+            {
+                "@odata.id": ikvm_uri,
+                "@odata.type": raw.get("@odata.type", "#IKVM.v1_0_2.IKVM"),
+                "Id": raw.get("Id", "IKVM"),
+                "Name": raw.get("Name", "IKVM"),
+                "KvmUrl": sign_url,
+            }
+        )
+
+    def _fill_kvm_sessions(self, ikvm: KvmService, kvm_link: str) -> None:
+        """Best-effort enrichment of session counters from KvmService."""
+        try:
+            kvm = self._http.get(kvm_link, KvmService)
+            ikvm.maximum_number_of_sessions = kvm.maximum_number_of_sessions
+            ikvm.number_of_activated_sessions = kvm.number_of_activated_sessions
+            ikvm.odata_id = kvm_link
+            ikvm.session_timeout_minutes = kvm.session_timeout_minutes
+            ikvm.encryption_enabled = kvm.encryption_enabled
+            ikvm.activated_sessions_type = kvm.activated_sessions_type
+        except RedfishException as e:
+            logger.debug("KvmService session enrichment skipped: %s", e)
 
     # ------------------------------------------------------------------
     # OEM service helpers (batch SDK-GAP elimination)
